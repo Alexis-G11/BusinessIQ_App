@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { nextRoute, useAuth } from '@/context/AuthContext';
 import { AuthMessage, AuthShell, AuthTitle, GoogleMark, OrDivider } from '@/components/auth/AuthShell';
 import { Button } from '@/components/ui/Button';
@@ -13,7 +13,15 @@ export default function SignInScreen() {
   const router = useRouter();
   const { signIn, signInWithGoogle, sendMagicLink } = useAuth();
   const [mode, setMode] = useState<'password' | 'link'>('password');
-  const [email, setEmail] = useState('');
+  const params = useLocalSearchParams<{ notice?: string; email?: string }>();
+  const [email, setEmail] = useState(typeof params.email === 'string' ? params.email : '');
+  const notice = params.notice === 'confirmed'
+    ? 'Your email is confirmed. Sign in with the email and password you chose when creating your account.'
+    : params.notice === 'password-reset'
+      ? 'Your password was changed. Sign in with your new password.'
+      : params.notice === 'email-changed'
+        ? 'Your new email address is confirmed. Sign in with it.'
+        : null;
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState<'password' | 'google' | 'link' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -74,6 +82,7 @@ export default function SignInScreen() {
     <AuthShell>
       <AuthTitle title="Sign in" subtitle="Welcome back. Pick up where your books left off." />
 
+      {notice && !error && <AuthMessage tone="success" text={notice} />}
       {error && <AuthMessage tone="error" text={error} />}
 
       {GOOGLE_ENABLED && (

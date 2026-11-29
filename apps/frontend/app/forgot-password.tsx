@@ -7,7 +7,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { authApi } from '@/lib/api';
 import { passwordChecks } from '@/lib/locales';
 import { Button } from '@/components/ui/Button';
@@ -18,11 +18,13 @@ const RECOVERY_CODE_LENGTH = 6;
 
 export default function ForgotPasswordScreen() {
   const router = useRouter();
-  const [email, setEmail] = useState('');
+  // Opened from the reset email's button: go straight to the code step.
+  const params = useLocalSearchParams<{ email?: string; step?: string }>();
+  const [email, setEmail] = useState(typeof params.email === 'string' ? params.email : '');
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [codeSent, setCodeSent] = useState(false);
+  const [codeSent, setCodeSent] = useState(params.step === 'code' && typeof params.email === 'string' && params.email.includes('@'));
   const [completed, setCompleted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -65,6 +67,8 @@ export default function ForgotPasswordScreen() {
     setError(null);
     try {
       await authApi.updatePasswordWithRecoveryCode(email, code, password);
+      // Changing the password is not signing in: sign in again with the new one.
+      await authApi.signOut();
       setCompleted(true);
     } catch {
       setError('The code may be invalid or expired. Request a new code and try again.');
@@ -92,16 +96,16 @@ export default function ForgotPasswordScreen() {
             </Text>
             <Text style={styles.subtitle}>
               {completed
-                ? 'Your password has been changed. Continue to your BusinessIQ account.'
+                ? 'Your password has been changed. Sign in with your email and new password.'
                 : codeSent
-                  ? `If an account exists for ${email}, recovery instructions were sent. Enter the code from the email and choose a new password.`
+                  ? `If an account exists for ${email}, we sent it a 6-digit code. Enter the code from the email and choose a new password. The code expires after one hour.`
                   : 'Enter the email address associated with your account. We will send recovery instructions if an account exists.'}
             </Text>
 
             {error && <View style={styles.errorBox}><Text style={styles.errorText}>{error}</Text></View>}
 
             {completed ? (
-              <Button label="Continue to BusinessIQ" onPress={() => router.replace('/(app)')} fullWidth size="lg" />
+              <Button label="Go to sign in" onPress={() => router.replace(`/sign-in?notice=password-reset&email=${encodeURIComponent(email)}` as never)} fullWidth size="lg" />
             ) : codeSent ? (
               <>
                 <Input
