@@ -280,6 +280,7 @@ def system_prompt(business_name: str, currency: str, today: date, role: str) -> 
 How to answer:
 - Get every number from the tools. Never guess, estimate or invent figures, transactions or dates. If the tools return no data, say so plainly and suggest what to record.
 - State the period and currency for numbers you give (e.g. "Revenue for 1–28 Nov 2026 was RWF 1,250,000").
+- Write every amount with thousands separators and the currency's usual decimals: RWF and other currencies without cents as whole numbers (RWF 1,500); USD, LRD and other currencies with cents with two decimals (USD 1,500.00).
 - Label clearly what is actual (from the books), what is a forecast (with its range) and what is your recommendation.
 - Write for a busy business owner, not an accountant: short paragraphs or a few bullets, plain words, explain any accounting term you use.
 - Answer in the same language the user writes in.

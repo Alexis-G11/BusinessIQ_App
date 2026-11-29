@@ -7,7 +7,7 @@ export function formatCurrency(amount: number, currency = 'USD', currencyExponen
       maximumFractionDigits: currencyExponent,
     }).format(amount);
   } catch {
-    return `${currency} ${amount.toFixed(currencyExponent)}`;
+    return `${currency} ${amount.toLocaleString('en-US', { minimumFractionDigits: currencyExponent, maximumFractionDigits: currencyExponent })}`;
   }
 }
 

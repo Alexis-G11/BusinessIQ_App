@@ -18,7 +18,9 @@ export default function InventoryScreen() {
   const { currentBusiness } = useBusiness();
   const { data: products, loading, error } = useProducts();
   const { data: summary, loading: summaryLoading, error: summaryError } = useInventorySummary();
-  const { isPhone } = useLayout();
+  const { width } = useLayout();
+  // Card rows until there is room for five clear columns.
+  const isPhone = width < 900;
   const [query, setQuery] = useState('');
   const [shown, setShown] = useState(PAGE);
   const filtered = useMemo(() => {
@@ -87,6 +89,7 @@ export default function InventoryScreen() {
               <Text style={[styles.tableHeaderText, styles.colStock]}>Stock</Text>
               <Text style={[styles.tableHeaderText, styles.colValue]}>Value</Text>
               <Text style={[styles.tableHeaderText, styles.colStatus]}>Status</Text>
+              <Text style={[styles.tableHeaderText, styles.colAction]}> </Text>
             </View>
           )}
           {filtered.length === 0 && <Text style={styles.noMatch}>No products match "{query}".</Text>}
@@ -112,7 +115,7 @@ export default function InventoryScreen() {
                     <Text style={styles.phoneValue}>{formatCurrency(value, currency, currencyExponent)}</Text>
                   </View>
                   <View style={styles.phoneBottom}>
-                    <Text style={styles.stockValue}>{Number(product.stock_quantity)} {product.unit}</Text>
+                    <Text style={styles.stockValue}>{Number(product.stock_quantity).toLocaleString()} {product.unit}</Text>
                     {warning}
                     {!product.is_active && <Badge label="Inactive" tone="neutral" />}
                     <View style={{ flex: 1 }} />
@@ -132,17 +135,19 @@ export default function InventoryScreen() {
                   {product.sku ? <Text style={styles.productSku}>{product.sku}</Text> : null}
                 </View>
                 <View style={styles.colStock}>
-                  <Text style={styles.stockValue}>{Number(product.stock_quantity)} {product.unit}</Text>
+                  <Text style={styles.stockValue}>{Number(product.stock_quantity).toLocaleString()} {product.unit}</Text>
                   {warning}
-                  {product.is_active && (
-                    <TouchableOpacity onPress={count}>
-                      <Text style={styles.adjustLink}>Count stock</Text>
-                    </TouchableOpacity>
-                  )}
                 </View>
                 <Text style={styles.colValue}>{formatCurrency(value, currency, currencyExponent)}</Text>
                 <View style={styles.colStatus}>
                   <Badge label={product.is_active ? 'Active' : 'Inactive'} tone={product.is_active ? 'success' : 'neutral'} />
+                </View>
+                <View style={styles.colAction}>
+                  {product.is_active && (
+                    <TouchableOpacity onPress={count} style={styles.countBtn} accessibilityRole="button">
+                      <Text style={styles.countBtnText}>Count stock</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
               </View>
             );
@@ -173,9 +178,10 @@ const styles = StyleSheet.create({
   tableHeaderText: { fontSize: fontSizes.xs, fontWeight: fontWeights.semibold, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5 } as any,
   tableRow: { flexDirection: 'row', paddingVertical: spacing.md, paddingHorizontal: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border, alignItems: 'center' } as any,
   colName: { flex: 2 } as any,
-  colStock: { flex: 1.4, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' } as any,
-  colValue: { flex: 1, fontSize: fontSizes.sm, fontWeight: fontWeights.semibold, color: colors.text } as any,
-  colStatus: { flex: 1, alignItems: 'flex-end' } as any,
+  colStock: { flex: 1.2, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' } as any,
+  colValue: { flex: 1.3, fontSize: fontSizes.sm, fontWeight: fontWeights.semibold, color: colors.text, textAlign: 'right', paddingRight: spacing.lg } as any,
+  colAction: { width: 120, alignItems: 'flex-end' } as any,
+  colStatus: { flex: 0.8, alignItems: 'flex-start' } as any,
   productName: { fontSize: fontSizes.sm, fontWeight: fontWeights.semibold, color: colors.text } as any,
   productSku: { fontSize: fontSizes.xs, color: colors.textSecondary, marginTop: 2 } as any,
   stockValue: { fontSize: fontSizes.sm, color: colors.text, fontWeight: fontWeights.medium } as any,

@@ -80,8 +80,11 @@ def build_insights(d: dict) -> list[dict]:
     currency = d.get("currency", "")
     days = d.get("period_days", 30)
 
+    exponent = int(d.get("currency_exponent", 2) or 0)
+
     def money(value: float) -> str:
-        return f"{currency} {value:,.0f}" if abs(value) >= 100 else f"{currency} {value:,.2f}"
+        # The currency's usual way, always with thousands separators: RWF 1,500 / USD 1,500.00.
+        return f"{currency} {value:,.{exponent}f}"
 
     k = d["kpis"]
     change = k.get("revenue_change_pct")

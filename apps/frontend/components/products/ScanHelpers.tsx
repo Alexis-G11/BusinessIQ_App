@@ -1,10 +1,11 @@
+import { formatCurrency } from '@/lib/format';
 import React, { useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AlertTriangle, PackagePlus, X } from 'lucide-react-native';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { FilterSelect } from '@/components/ui/FilterSelect';
-import { MoneyInput, parseAmount } from '@/components/ui/MoneyInput';
+import { formatAmount, MoneyInput, parseAmount } from '@/components/ui/MoneyInput';
 import { backendRequest, createIdempotencyKey } from '@/lib/backend';
 import { moneyToCents, productApi } from '@/lib/api';
 import type { Product } from '@/types';
@@ -109,7 +110,7 @@ export function AddStockPanel({
   onCancel: () => void;
 }) {
   const [qty, setQty] = useState('');
-  const [cost, setCost] = useState(product.cost_price ? Number(product.cost_price).toFixed(2) : '');
+  const [cost, setCost] = useState(product.cost_price ? formatAmount(String(product.cost_price), business.currency_exponent) : '');
   const [payment, setPayment] = useState('cash');
   const [supplierId, setSupplierId] = useState('none');
   const [saving, setSaving] = useState(false);
@@ -152,7 +153,7 @@ export function AddStockPanel({
     <View style={styles.panel}>
       <Text style={styles.panelTitle}>{product.name}</Text>
       <Text style={styles.text}>
-        Already in your products · {Number(product.stock_quantity ?? 0).toLocaleString()} in stock · sells for {Number(product.selling_price).toFixed(2)} {currency}
+        Already in your products · {Number(product.stock_quantity ?? 0).toLocaleString()} in stock · sells for {formatCurrency(Number(product.selling_price), currency, business.currency_exponent)}
       </Text>
       <Text style={[styles.text, { color: colors.text, fontWeight: fontWeights.semibold, marginTop: spacing.sm }]}>Receive a delivery</Text>
       <Input label="Units received *" value={qty} onChangeText={(v) => setQty(v.replace(/[^\d]/g, ''))} keyboardType="number-pad" autoFocus />

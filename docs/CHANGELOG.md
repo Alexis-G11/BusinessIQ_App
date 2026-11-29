@@ -1,5 +1,11 @@
 # BusinessIQ Changelog
 
+## 2026-11-30 — Purchases with new products, money written the currency's way
+
+- **Inventory:** card rows up to 900 px wide (phones and tablets); on wide screens "Count stock" is a button in its own column, so stock, value and status no longer run into each other.
+- **New purchase:** each line searches your products (name, SKU or barcode) instead of showing every product as a chip; "Add "…" as a new product" creates it inline (name, unit, selling price) and the purchase brings in its stock, with the unit cost as its cost price.
+- **Money everywhere:** amount fields add thousands separators as you type and, when you leave them, write the amount the currency's usual way: RWF 1,500, USD 1,500.00. Sale discount and payment fields, purchase unit cost and amount paid now use the money field; dashboard insights and the assistant follow the same rule.
+
 ## 2026-11-30 — Phone and tablet layouts, analytics engine audit
 
 - **Phones and tablets:** page headers wrap their buttons under the title; Inventory shows two-line rows with a "Count stock" button, a search box and 50 products at a time (problems first) instead of thousands at once; Stock alerts become cards with four figures; the new sale screen puts the cart under the products on narrow screens; KPI values stay on one line; the dashboard's product performance and money-by-currency panels have phone layouts. Shared `useLayout()` hook (phone < 640 px, tablet < 1024 px).

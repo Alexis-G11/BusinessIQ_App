@@ -5,6 +5,7 @@ import { useBusiness } from '@/context/BusinessContext';
 import { useProducts, useContacts } from '@/hooks/useBusinessData';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { MoneyInput, formatAmount } from '@/components/ui/MoneyInput';
 import { LoadingState, ErrorState } from '@/components/ui/States';
 import { formatCurrency } from '@/lib/format';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
@@ -324,7 +325,7 @@ export default function NewSaleScreen() {
                 <Text style={styles.summaryLabel}>Subtotal</Text>
                 <Text style={styles.summaryValue}>{formatCurrency(quote ? quote.subtotal_cents / 100 : subtotal, currency, currencyExponent)}</Text>
               </View>
-              <Input label="Discount" value={discount} onChangeText={setDiscount} placeholder={currencyExponent === 0 ? '0' : '0.00'} keyboardType="numeric" hint={`In ${currency}`} />
+              <MoneyInput label="Discount" value={discount} onChangeText={setDiscount} decimals={currencyExponent} currency={currency} />
               <View style={styles.summaryRow}>
                 <Text style={styles.summaryLabel}>Tax (business settings)</Text>
                 <Text style={styles.summaryValue}>{quote ? formatCurrency(quote.tax_cents / 100, currency, currencyExponent) : '—'}</Text>
@@ -376,12 +377,13 @@ export default function NewSaleScreen() {
 
               <View style={styles.payRow}>
                 <View style={{ flex: 1, minWidth: 160 }}>
-                  <Input
+                  <MoneyInput
                     label="Amount Paid"
                     value={paidAmount}
                     onChangeText={setPaidAmount}
-                    placeholder={quote ? suggested.toFixed(cur.exponentOf(payIn) === 0 ? 0 : 2) : '0.00'}
-                    keyboardType="numeric"
+                    decimals={cur.exponentOf(payIn)}
+                    currency={payIn}
+                    placeholder={quote ? formatAmount(String(suggested), cur.exponentOf(payIn)) : undefined}
                     hint={`Leave empty to pay the rest in ${payIn}`}
                   />
                 </View>
@@ -391,7 +393,7 @@ export default function NewSaleScreen() {
               {extraPays.map((p, i) => (
                 <View key={i} style={styles.payRow}>
                   <View style={{ flex: 1, minWidth: 120 }}>
-                    <Input label={`Also paid (${i + 2})`} value={p.amount} keyboardType="numeric" placeholder="0.00"
+                    <MoneyInput label={`Also paid (${i + 2})`} value={p.amount} decimals={cur.exponentOf(p.currency)} currency={p.currency}
                       onChangeText={(v) => setExtraPays((list) => list.map((x, j) => (j === i ? { ...x, amount: v } : x)))} />
                   </View>
                   <CurrencySelect label="In" value={p.currency} info={cur} minWidth={100}
