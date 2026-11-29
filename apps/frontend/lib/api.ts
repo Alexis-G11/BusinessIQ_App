@@ -2,11 +2,16 @@
  * Supabase API service — real backend.
  *
  * All functions use the Supabase client defined in lib/supabase.ts.
- * Function signatures match the old mock API so call sites don't change.
+ * Thin client over the BusinessIQ API and Supabase Auth.
  */
 
+import { Platform } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
+import * as Linking from 'expo-linking';
 import { supabase } from '@/lib/supabase';
 import {
+  type AccountSetupState,
+  type OnboardPayload,
   backendAuthApi,
   backendOrganizationApi,
   backendRequest,
@@ -46,7 +51,7 @@ export interface AuthSession {
 }
 
 export function moneyToCents(value: string | number, currencyExponent = 2): number {
-  const raw = String(value).trim();
+  const raw = String(value).trim().replace(/[,\s]/g, '').replace(/^(\d+)\.0+$/, currencyExponent === 0 ? '$1' : '$&');
   if (!raw) return 0;
   if (!Number.isInteger(currencyExponent) || currencyExponent < 0 || currencyExponent > 2) {
     throw new Error('This currency precision is not supported.');
@@ -62,7 +67,7 @@ export function moneyToCents(value: string | number, currencyExponent = 2): numb
   return cents;
 }
 
-function productFromBackend(row: {
+export function productFromBackend(row: {
   id: string;
   name: string;
   description: string | null;
@@ -119,21 +124,112 @@ export const authApi = {
     };
   },
 
-  async completeAccountSetup(): Promise<{ ready: boolean; phone_number: string | null }> {
+  async completeAccountSetup(): Promise<AccountSetupState> {
     return backendAuthApi.completeSignup();
   },
 
-  async signUp(email: string, password: string, fullName: string, businessName: string, phone: string): Promise<void> {
-    await backendAuthApi.signUp({
-      email,
-      password,
-      full_name: fullName,
-      business_name: businessName,
-      phone_number: phone,
-      country: 'RW',
-      currency: 'RWF',
-      timezone: 'Africa/Kigali',
+  async onboard(payload: OnboardPayload): Promise<AccountSetupState> {
+    return backendAuthApi.onboard(payload);
+  },
+
+  /** Where Supabase sends people back after Google, magic links and email confirmation. */
+  redirectUrl(): string {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') return `${window.location.origin}/auth/callback`;
+    return Linking.createURL('/auth/callback');
+  },
+
+  async signInWithGoogle(): Promise<void> {
+    const redirectTo = authApi.redirectUrl();
+    if (Platform.OS === 'web') {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo, queryParams: { prompt: 'select_account' } },
+      });
+      if (error) throw error;
+      return; // the browser leaves for Google and returns to /auth/callback
+    }
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo, skipBrowserRedirect: true },
     });
+    if (error) throw error;
+    const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+    if (result.type !== 'success') throw new Error('Google sign-in was cancelled.');
+    const url = new URL(result.url);
+    const code = url.searchParams.get('code');
+    if (code) {
+      const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
+      if (exchangeError) throw exchangeError;
+      return;
+    }
+    const hash = new URLSearchParams(url.hash.replace(/^#/, ''));
+    const access_token = hash.get('access_token');
+    const refresh_token = hash.get('refresh_token');
+    if (!access_token || !refresh_token) throw new Error('Google sign-in did not complete.');
+    const { error: sessionError } = await supabase.auth.setSession({ access_token, refresh_token });
+    if (sessionError) throw sessionError;
+  },
+
+  /** Passwordless sign-in for existing accounts (never creates new accounts). */
+  async sendMagicLink(email: string): Promise<void> {
+    const { error } = await supabase.auth.signInWithOtp({
+      email,
+      options: { shouldCreateUser: false, emailRedirectTo: authApi.redirectUrl() },
+    });
+    // Do not reveal whether the address has an account.
+    if (error && !/not found|signups not allowed/i.test(error.message)) throw error;
+  },
+
+  async assuranceLevel(): Promise<{ current: string | null; next: string | null }> {
+    const { data, error } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (error) return { current: null, next: null };
+    return { current: data.currentLevel, next: data.nextLevel };
+  },
+
+  async listTotpFactors(): Promise<{ id: string; friendly_name?: string; status: string; created_at: string }[]> {
+    const { data, error } = await supabase.auth.mfa.listFactors();
+    if (error) throw error;
+    return (data?.all ?? []).filter((f) => f.factor_type === 'totp') as never;
+  },
+
+  async enrollTotp(): Promise<{ factorId: string; qrCode: string; secret: string; uri: string }> {
+    // Remove abandoned, unverified enrolments first so the name stays free.
+    const existing = await authApi.listTotpFactors();
+    await Promise.all(existing.filter((f) => f.status !== 'verified').map((f) => supabase.auth.mfa.unenroll({ factorId: f.id })));
+    const { data, error } = await supabase.auth.mfa.enroll({
+      factorType: 'totp',
+      friendlyName: `Authenticator ${new Date().toISOString().slice(0, 10)}`,
+      issuer: 'BusinessIQ',
+    });
+    if (error) throw error;
+    return { factorId: data.id, qrCode: data.totp.qr_code, secret: data.totp.secret, uri: data.totp.uri };
+  },
+
+  async verifyTotp(factorId: string, code: string): Promise<void> {
+    const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId, code: code.replace(/\s/g, '') });
+    if (error) throw new Error(/invalid/i.test(error.message) ? 'That code is not right. Check the time on your phone and try again.' : error.message);
+    await backendAuthApi.syncMfa();
+  },
+
+  async unenrollTotp(factorId: string): Promise<void> {
+    const { error } = await supabase.auth.mfa.unenroll({ factorId });
+    if (error) throw error;
+    await supabase.auth.refreshSession();
+    await backendAuthApi.syncMfa();
+  },
+
+  async signOutEverywhere(): Promise<void> {
+    await supabase.auth.signOut({ scope: 'global' });
+  },
+
+  async changePassword(password: string): Promise<void> {
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) throw error;
+  },
+
+  async signUp(email: string, password: string, fullName: string, phone: string): Promise<void> {
+    // The business (with its currency) is created on the first screen after sign-in.
+    await backendAuthApi.signUp({ email, password, full_name: fullName, phone_number: phone });
   },
 
   async resendConfirmation(email: string): Promise<void> {
@@ -160,7 +256,8 @@ export const authApi = {
 
   async sendPasswordRecoveryCode(email: string): Promise<void> {
     const { error } = await supabase.auth.resetPasswordForEmail(email);
-    if (error) throw error;
+    // Same message whether or not the address exists.
+    if (error && !/not found/i.test(error.message)) throw error;
   },
 
   async updatePasswordWithRecoveryCode(email: string, token: string, password: string): Promise<void> {
@@ -246,9 +343,10 @@ export const businessApi = {
       legal_name: data.legal_name,
       business_type: data.business_type,
       industry: data.industry,
+      business_size: data.business_size ?? undefined,
       country: data.country?.trim() || undefined,
-      currency: data.currency ?? 'RWF',
-      timezone: data.timezone ?? 'Africa/Kigali',
+      currency: data.currency ?? 'USD',
+      timezone: data.timezone ?? 'UTC',
       address: data.address?.trim() || undefined,
       phone: data.phone?.trim() || undefined,
       email: data.email?.trim() || undefined,
@@ -367,9 +465,8 @@ export const productApi = {
     idempotencyKey = createIdempotencyKey(),
     currencyExponent = 2,
   ): Promise<Product> {
-    if (data.stock_quantity) {
-      throw new Error('Receive opening stock through a purchase so inventory and accounting stay in sync.');
-    }
+    // Stock the business already has is booked as opening stock (Inventory / Owner capital).
+    const openingStock = Math.max(0, Math.floor(Number(data.stock_quantity) || 0));
     const row = await backendRequest<Parameters<typeof productFromBackend>[0]>('/products', {
       method: 'POST',
       organizationId: businessId,
@@ -385,7 +482,7 @@ export const productApi = {
         cost_price_cents: moneyToCents(data.cost_price ?? 0, currencyExponent),
         selling_price_cents: moneyToCents(data.selling_price ?? 0, currencyExponent),
         reorder_level: data.reorder_threshold ?? 5,
-        initial_stock: 0,
+        initial_stock: openingStock,
       },
     });
     return productFromBackend(row, businessId);
@@ -807,7 +904,40 @@ export const saleApi = {
 // Invoices API
 // ---------------------------------------------------------------------------
 
+export const INVOICE_TERMS_DAYS = 30;
+
 export const invoiceApi = {
+  /**
+   * Invoices are sales to a named customer, recorded in the books like every
+   * other sale. Unpaid ones are what customers owe (Receivables); payment terms
+   * are 30 days from the sale date.
+   */
+  async list(businessId: string, max = 1000): Promise<Invoice[]> {
+    type Row = { id: string; reference: string | null; sale_date: string; customer_id: string | null; customer_name: string | null;
+      total_cents: number; amount_paid_cents: number; balance_cents: number; payment_status: string; created_at: string };
+    const out: Invoice[] = [];
+    const today = new Date().toISOString().slice(0, 10);
+    for (let offset = 0; offset < max; offset += 200) {
+      const rows = await backendRequest<Row[]>(`/sales?with_customer=true&limit=200&offset=${offset}`, { organizationId: businessId });
+      for (const r of rows) {
+        const due = new Date(`${r.sale_date}T00:00:00`);
+        due.setDate(due.getDate() + INVOICE_TERMS_DAYS);
+        const dueDate = due.toISOString().slice(0, 10);
+        const status: InvoiceStatus = r.payment_status === 'paid' ? 'paid'
+          : dueDate < today ? 'overdue'
+          : r.payment_status === 'partial' ? 'partial' : 'sent';
+        out.push({
+          id: r.id, business_id: businessId, invoice_number: r.reference ?? r.id.slice(0, 8), customer_id: r.customer_id ?? '',
+          contact_name: r.customer_name ?? 'Customer', issue_date: r.sale_date, due_date: dueDate,
+          subtotal: r.total_cents / 100, discount: 0, tax: 0, total: r.total_cents / 100, paid_amount: r.amount_paid_cents / 100,
+          status, notes: null, created_by: '', created_at: r.created_at,
+        });
+      }
+      if (rows.length < 200) break;
+    }
+    return out;
+  },
+
   async create(businessId: string, userId: string, data: {
     invoice_number: string;
     customer_id: string;
@@ -852,7 +982,47 @@ export const invoiceApi = {
 // Payments API
 // ---------------------------------------------------------------------------
 
+async function businessExponent(businessId: string): Promise<number> {
+  const rows = await backendRequest<Array<{ organization: { id: string }; currency_exponent?: number }>>('/organizations');
+  const match = rows.find((r) => r.organization?.id === businessId);
+  return match?.currency_exponent ?? 2;
+}
+
+const METHOD_LABEL: Record<string, string> = { cash: 'Cash', mobile_money: 'Mobile money', card: 'Card', bank: 'Bank transfer', other: 'Other' };
+
 export const paymentApi = {
+  /** Money in (sales, customer payments) and out (supplier payments), newest first. */
+  async list(businessId: string, max = 1000): Promise<Payment[]> {
+    type Row = {
+      id: string; customer_id: string | null; customer_name: string | null; supplier_id: string | null; supplier_name: string | null;
+      method: string; direction: 'in' | 'out'; amount_cents: number; payment_date: string; created_at: string;
+    };
+    const out: Payment[] = [];
+    for (let offset = 0; offset < max; offset += 200) {
+      const rows = await backendRequest<Row[]>(`/payments?limit=200&offset=${offset}`, { organizationId: businessId });
+      for (const r of rows) {
+        out.push({
+          id: r.id,
+          business_id: businessId,
+          payment_number: `PAY-${r.id.slice(0, 8).toUpperCase()}`,
+          contact_id: r.customer_id ?? r.supplier_id ?? '',
+          contact_name: r.customer_name ?? r.supplier_name ?? (r.direction === 'in' ? 'Sale (walk-in customer)' : 'Payment out'),
+          contact_type: r.direction === 'in' ? 'customer' : 'supplier',
+          amount: r.amount_cents / 100,
+          payment_method: (METHOD_LABEL[r.method] ?? r.method) as Payment['payment_method'],
+          payment_date: r.payment_date,
+          reference: null,
+          invoice_id: null,
+          notes: null,
+          created_by: '',
+          created_at: r.created_at,
+        });
+      }
+      if (rows.length < 200) break;
+    }
+    return out;
+  },
+
   async create(businessId: string, userId: string, data: {
     contact_id: string;
     contact_name: string;
@@ -863,22 +1033,25 @@ export const paymentApi = {
     reference: string | null;
     notes: string | null;
   }): Promise<Payment> {
-    const { data: payment, error } = await supabase.from('payments').insert({
-      business_id: businessId,
-      payment_number: `PMT-${Date.now()}`,
-      contact_id: data.contact_id,
-      contact_name: data.contact_name,
-      contact_type: data.contact_type,
-      amount: data.amount,
-      payment_method: data.payment_method,
-      payment_date: data.payment_date,
-      reference: data.reference,
-      invoice_id: null,
-      notes: data.notes,
-      created_by: userId,
-    }).select().single();
-    if (error) throw error;
-    return payment as Payment;
+    // Customer payments settle what they owe (oldest sales first); supplier
+    // payments settle what you owe. Both are posted to the books by the API.
+    const business = await businessExponent(businessId);
+    const amountCents = moneyToCents(data.amount.toFixed(business), business);
+    const method = data.payment_method === 'bank_transfer' ? 'bank' : data.payment_method === 'credit' ? 'other' : data.payment_method;
+    const note = [data.reference, data.notes].filter(Boolean).join(' · ') || null;
+    const path = data.contact_type === 'customer' ? '/payments/customer' : '/payments/supplier';
+    const body = data.contact_type === 'customer'
+      ? { customer_id: data.contact_id, amount_cents: amountCents, method, payment_date: data.payment_date, note }
+      : { supplier_id: data.contact_id, amount_cents: amountCents, method, payment_date: data.payment_date, note };
+    const row = await backendRequest<{ id: string; created_at?: string }>(path, {
+      method: 'POST', organizationId: businessId, body, idempotencyKey: createIdempotencyKey(),
+    });
+    return {
+      id: row.id, business_id: businessId, payment_number: `PAY-${row.id.slice(0, 8).toUpperCase()}`,
+      contact_id: data.contact_id, contact_name: data.contact_name, contact_type: data.contact_type, amount: data.amount,
+      payment_method: data.payment_method, payment_date: data.payment_date, reference: data.reference, invoice_id: null,
+      notes: data.notes, created_by: userId, created_at: row.created_at ?? new Date().toISOString(),
+    };
   },
 };
 

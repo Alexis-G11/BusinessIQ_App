@@ -1,289 +1,137 @@
 import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  KeyboardAvoidingView,
-  Platform,
-  TouchableOpacity,
-} from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/context/AuthContext';
+import { AuthMessage, AuthShell, AuthTitle, GoogleMark, OrDivider } from '@/components/auth/AuthShell';
+import { Checkbox, PasswordChecklist } from '@/components/auth/FormBits';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { colors, spacing, fontSizes, fontWeights } from '@/theme';
+import { PhoneInput } from '@/components/ui/PhoneInput';
+import { isValidPhone, normalizePhone, passwordChecks } from '@/lib/locales';
+import { colors, fontSizes, fontWeights, spacing } from '@/theme';
+
+const GOOGLE_ENABLED = process.env.EXPO_PUBLIC_ENABLE_GOOGLE_AUTH !== 'false';
 
 export default function SignUpScreen() {
   const router = useRouter();
-  const { signUp, resendConfirmation } = useAuth();
+  const { signUp, signInWithGoogle, resendConfirmation } = useAuth();
   const [fullName, setFullName] = useState('');
-  const [businessName, setBusinessName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState<'form' | 'google' | 'resend' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [signupComplete, setSignupComplete] = useState(false);
+  const [done, setDone] = useState(false);
   const [resendMessage, setResendMessage] = useState<string | null>(null);
-  const [resending, setResending] = useState(false);
 
   const handleSignUp = async () => {
     setError(null);
+    if (fullName.trim().length < 2) return setError('Enter your full name.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError('Enter a valid email address.');
+    if (!isValidPhone(phone)) return setError('Choose your country code and enter your phone number.');
+    if (!passwordChecks(password).every((c) => c.ok)) return setError('Your password doesn’t meet all the rules yet.');
+    if (password !== confirmPassword) return setError('The two passwords don’t match.');
+    if (!acceptedTerms) return setError('Accept the Terms and Privacy Policy to continue.');
 
-    if (!fullName.trim()) {
-      setError('Please enter your full name.');
-      return;
-    }
-    if (!businessName.trim()) {
-      setError('Please enter your business name.');
-      return;
-    }
-    if (!email.trim()) {
-      setError('Please enter your email.');
-      return;
-    }
-    if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
-      setError('Password must be at least 8 characters and contain at least one letter and one number.');
-      return;
-    }
-    const normalizedPhone = phone.replace(/[\s().-]/g, '');
-    if (!/^\+[1-9]\d{7,14}$/.test(normalizedPhone)) {
-      setError('Enter your phone number in international format, including the + and country code.');
-      return;
-    }
-    if (password !== confirmPassword) {
-      setError('Passwords do not match.');
-      return;
-    }
-    if (!acceptedTerms) {
-      setError('Please accept the Terms and Privacy Policy to continue.');
-      return;
-    }
-
-    setLoading(true);
+    setLoading('form');
     try {
-      await signUp(email.trim(), password, fullName.trim(), businessName.trim(), normalizedPhone);
-      setSignupComplete(true);
+      await signUp(email.trim().toLowerCase(), password, fullName.trim(), normalizePhone(phone));
+      setDone(true);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Sign up failed.';
-      setError(
-        msg.includes('already registered')
-          ? 'An account with this email already exists. Try signing in.'
-          : msg
-      );
+      const msg = e instanceof Error ? e.message : '';
+      setError(/too common/i.test(msg) ? 'That password is too common. Choose another.' : msg || 'Sign-up failed. Try again.');
     } finally {
-      setLoading(false);
+      setLoading(null);
     }
   };
 
+  const handleGoogle = async () => {
+    setLoading('google');
+    setError(null);
+    try {
+      await signInWithGoogle();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Google sign-up failed.');
+      setLoading(null);
+    }
+  };
+
+  if (done) {
+    return (
+      <AuthShell>
+        <AuthTitle
+          title="Check your email"
+          subtitle={`We sent a confirmation link to ${email.trim()}. Open it to activate your account, then sign in and set up your business. If you don’t see it within a minute, check your spam folder.`}
+        />
+        {resendMessage && <AuthMessage tone="info" text={resendMessage} />}
+        <Button label="Go to sign in" size="lg" fullWidth onPress={() => router.replace('/sign-in')} />
+        <Button
+          label="Send the email again"
+          variant="ghost"
+          fullWidth
+          style={{ marginTop: spacing.sm }}
+          loading={loading === 'resend'}
+          onPress={async () => {
+            setLoading('resend');
+            try {
+              await resendConfirmation(email.trim().toLowerCase());
+              setResendMessage('If your account is still waiting for confirmation, a new email is on its way.');
+            } catch {
+              setResendMessage('Couldn’t send another email right now. Wait a minute and try again.');
+            } finally {
+              setLoading(null);
+            }
+          }}
+        />
+      </AuthShell>
+    );
+  }
+
   return (
-    <KeyboardAvoidingView
-      style={styles.flex}
-      behavior={Platform.OS === 'web' ? undefined : 'padding'}
-    >
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-      >
-        <View style={styles.leftPanel}>
-          <View style={styles.brandWrap}>
-            <Text style={styles.brandName}>BusinessIQ</Text>
-            <Text style={styles.brandTagline}>
-              Run your business.{'\n'}Understand your numbers.{'\n'}Make smarter decisions.
-            </Text>
-          </View>
-        </View>
+    <AuthShell>
+      <AuthTitle title="Create your account" subtitle="It takes a minute. You’ll set up your business, currency and products right after." />
+      {error && <AuthMessage tone="error" text={error} />}
 
-        <View style={styles.rightPanel}>
-          <View style={styles.formWrap}>
-            <Text style={styles.title}>{signupComplete ? 'Account created' : 'Create your account'}</Text>
-            <Text style={styles.subtitle}>
-              {signupComplete
-                ? `Check ${email.trim()} for a confirmation link. Confirm your email, then sign in to verify your phone and start your 7-day trial.`
-                : 'Create your account. Confirm your email, then verify your phone after sign-in to start your 7-day trial.'}
-            </Text>
+      {GOOGLE_ENABLED && (
+        <>
+          <Button
+            label="Sign up with Google"
+            variant="neutral"
+            size="lg"
+            fullWidth
+            leftIcon={<GoogleMark />}
+            loading={loading === 'google'}
+            disabled={loading !== null}
+            onPress={handleGoogle}
+          />
+          <OrDivider label="or sign up with email" />
+        </>
+      )}
 
-            {error && <View style={styles.errorBox}><Text style={styles.errorText}>{error}</Text></View>}
+      <Input label="Full name" value={fullName} onChangeText={setFullName} placeholder="Your full name" autoCapitalize="words" />
+      <Input label="Email address" value={email} onChangeText={setEmail} placeholder="you@company.com" keyboardType="email-address" />
+      <PhoneInput value={phone} onChange={setPhone} hint="Used to protect your account. Choose your country code first." />
+      <Input label="Password" value={password} onChangeText={setPassword} placeholder="Create a strong password" secureTextEntry />
+      <PasswordChecklist password={password} />
+      <Input label="Confirm password" value={confirmPassword} onChangeText={setConfirmPassword} placeholder="Type it again" secureTextEntry />
 
-            {signupComplete ? (
-              <>
-                {resendMessage && <Text style={styles.resendMessage}>{resendMessage}</Text>}
-                <Button label={resending ? 'Sending…' : 'Resend confirmation email'} disabled={resending} onPress={async () => {
-                  setResending(true);
-                  setResendMessage(null);
-                  try {
-                    await resendConfirmation(email.trim());
-                    setResendMessage('If the account is awaiting confirmation, a fresh email has been requested.');
-                  } catch {
-                    setResendMessage('Could not request another email right now. Please try again shortly.');
-                  } finally {
-                    setResending(false);
-                  }
-                }} fullWidth size="lg" />
-                <Button label="Go to sign in" onPress={() => router.replace('/sign-in')} fullWidth size="lg" />
-              </>
-            ) : (
-              <>
-            <Input
-              label="Full name"
-              value={fullName}
-              onChangeText={setFullName}
-              placeholder="Jane Smith"
-              autoCapitalize="words"
-            />
-            <Input
-              label="Business name"
-              value={businessName}
-              onChangeText={setBusinessName}
-              placeholder="Acme Business"
-              autoCapitalize="words"
-            />
-            <Input
-              label="Email"
-              value={email}
-              onChangeText={setEmail}
-              placeholder="you@business.com"
-              keyboardType="email-address"
-              autoCapitalize="none"
-            />
-            <Input
-              label="Phone number *"
-              value={phone}
-              onChangeText={setPhone}
-              placeholder="+1 555 000 1234"
-              keyboardType="phone-pad"
-              hint="Use international format. We will send a verification code after you sign in."
-            />
-            <Input
-              label="Password"
-              value={password}
-              onChangeText={setPassword}
-              placeholder="Minimum 8 characters"
-              secureTextEntry
-              hint="Use at least 8 characters with at least one letter and one number."
-            />
-            <Input
-              label="Confirm password"
-              value={confirmPassword}
-              onChangeText={setConfirmPassword}
-              placeholder="Re-enter your password"
-              secureTextEntry
-            />
+      <Checkbox checked={acceptedTerms} onToggle={() => setAcceptedTerms(!acceptedTerms)}>
+        I agree to the Terms of Service and Privacy Policy.
+      </Checkbox>
 
-            <TouchableOpacity
-              style={styles.termsRow}
-              onPress={() => setAcceptedTerms(!acceptedTerms)}
-            >
-              <View style={[styles.checkbox, acceptedTerms && styles.checkboxChecked]} />
-              <Text style={styles.termsText}>
-                I agree to the Terms of Service and Privacy Policy
-              </Text>
-            </TouchableOpacity>
+      <Button label="Create account" size="lg" fullWidth loading={loading === 'form'} disabled={loading !== null} onPress={handleSignUp} />
 
-            <Button label="Create account" onPress={handleSignUp} loading={loading} fullWidth size="lg" />
-
-            <Text style={styles.linkText}>
-              Already have an account?{' '}
-              <Text style={styles.link} onPress={() => router.push('/sign-in')}>
-                Sign in
-              </Text>
-            </Text>
-              </>
-            )}
-          </View>
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+      <Text style={styles.footer}>
+        Already have an account?{' '}
+        <Text style={styles.link} onPress={() => router.push('/sign-in')} accessibilityRole="link">Sign in</Text>
+      </Text>
+    </AuthShell>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: colors.background } as any,
-  scrollContent: { flexGrow: 1, flexDirection: 'row' } as any,
-  leftPanel: {
-    flex: 1,
-    backgroundColor: colors.navy,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.xxxl,
-  } as any,
-  brandWrap: { maxWidth: 360 } as any,
-  brandName: {
-    fontSize: 36,
-    fontWeight: fontWeights.bold,
-    color: colors.textInverse,
-    marginBottom: spacing.md,
-  } as any,
-  brandTagline: {
-    fontSize: fontSizes.lg,
-    color: colors.textInverseSecondary,
-    lineHeight: 28,
-  } as any,
-  rightPanel: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.xl,
-    backgroundColor: colors.background,
-  } as any,
-  formWrap: { width: '100%', maxWidth: 400 } as any,
-  title: {
-    fontSize: fontSizes.xxl,
-    fontWeight: fontWeights.bold,
-    color: colors.text,
-    marginBottom: spacing.xs,
-  } as any,
-  subtitle: {
-    fontSize: fontSizes.md,
-    color: colors.textSecondary,
-    marginBottom: spacing.xl,
-  } as any,
-  errorBox: {
-    backgroundColor: colors.dangerBg,
-    borderRadius: 8,
-    padding: spacing.md,
-    marginBottom: spacing.md,
-  } as any,
-  errorText: {
-    color: colors.danger,
-    fontSize: fontSizes.sm,
-  } as any,
-  resendMessage: { color: colors.textSecondary, fontSize: fontSizes.sm, marginBottom: spacing.sm, textAlign: 'center' } as any,
-  termsRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginVertical: spacing.md,
-  } as any,
-  checkbox: {
-    width: 20,
-    height: 20,
-    borderRadius: 4,
-    borderWidth: 2,
-    borderColor: colors.borderDark,
-    marginRight: spacing.sm,
-    marginTop: 2,
-  } as any,
-  checkboxChecked: {
-    backgroundColor: colors.blue,
-    borderColor: colors.blue,
-  } as any,
-  termsText: {
-    flex: 1,
-    fontSize: fontSizes.sm,
-    color: colors.textSecondary,
-    lineHeight: 20,
-  } as any,
-  linkText: {
-    fontSize: fontSizes.sm,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    marginTop: spacing.lg,
-  } as any,
-  link: {
-    color: colors.blue,
-    fontWeight: fontWeights.semibold,
-  } as any,
+  link: { color: colors.primary, fontWeight: fontWeights.semibold } as any,
+  footer: { textAlign: 'center', marginTop: spacing.xl, color: colors.textSecondary, fontSize: fontSizes.sm } as any,
 });

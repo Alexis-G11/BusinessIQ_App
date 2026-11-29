@@ -146,7 +146,7 @@ async def create_purchase(
         if not product.is_active:
             raise HTTPException(status_code=409, detail=f"'{product.name}' is archived and cannot be purchased")
         stock = product.stock_quantity or 0
-        if stock < 0 or stock + quantity > 2_147_483_647:
+        if stock < 0 or stock + quantity > 9_000_000_000_000_000:
             raise HTTPException(status_code=409, detail=f"Stock cannot be increased for '{product.name}'")
 
     await db.execute(

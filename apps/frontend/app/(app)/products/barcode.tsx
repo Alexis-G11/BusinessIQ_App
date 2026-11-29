@@ -2,11 +2,15 @@ import React, { useState, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useBusiness } from '@/context/BusinessContext';
-import { productApi } from '@/lib/api';
-import { createIdempotencyKey } from '@/lib/backend';
+import { productApi, productFromBackend } from '@/lib/api';
+import { backendProductApi, createIdempotencyKey } from '@/lib/backend';
+import { AddStockPanel } from '@/components/products/ScanHelpers';
+import { useContacts } from '@/hooks/useBusinessData';
+import type { Product } from '@/types';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { MoneyInput, parseAmount } from '@/components/ui/MoneyInput';
 import { colors, spacing, fontSizes, fontWeights, radius } from '@/theme';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { ScanLine, Keyboard, Check, CameraOff } from 'lucide-react-native';
@@ -28,8 +32,35 @@ export default function BarcodeAddScreen() {
     sku: '',
     cost_price: '',
     selling_price: '',
+    stock_quantity: '',
+    reorder_threshold: '',
     unit: 'piece',
   });
+  const decimals = currentBusiness?.currency_exponent ?? 2;
+  const [existing, setExisting] = useState<Product | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const { data: suppliers } = useContacts('supplier');
+
+  // A barcode that's already a product means a delivery, not a new product.
+  const checkExisting = async (code: string) => {
+    if (!currentBusiness || !code.trim()) return false;
+    try {
+      const found = productFromBackend(await backendProductApi.lookup(currentBusiness.id, code.trim()), currentBusiness.id);
+      setExisting(found);
+      setDone(null);
+      return true;
+    } catch {
+      setExisting(null);
+      return false;
+    }
+  };
+  const scanAgain = () => {
+    setExisting(null);
+    setBarcode('');
+    setScanned(false);
+    setError(null);
+  };
+  const currencyCode = (currentBusiness?.currency ?? '').toUpperCase();
 
   const update = (key: string, value: string) => {
     idempotencyKey.current = createIdempotencyKey();
@@ -40,7 +71,7 @@ export default function BarcodeAddScreen() {
     setScanned(true);
     setBarcode(data.data);
     idempotencyKey.current = createIdempotencyKey();
-    setMode('manual');
+    void checkExisting(data.data).then((found) => { if (!found) setMode('manual'); });
   };
 
   const handleHidScan = (value: string) => {
@@ -49,14 +80,14 @@ export default function BarcodeAddScreen() {
     setBarcode(scannedValue);
     setScanned(true);
     idempotencyKey.current = createIdempotencyKey();
-    setMode('manual');
+    void checkExisting(scannedValue).then((found) => { if (!found) setMode('manual'); });
   };
 
   const handleSave = async () => {
     if (!currentBusiness) return;
     if (!barcode.trim()) { setError('Barcode is required.'); return; }
     if (!form.name.trim()) { setError('Product name is required.'); return; }
-    if (!form.selling_price || Number(form.selling_price) <= 0) { setError('Selling price must be greater than 0.'); return; }
+    if (!form.selling_price || !(parseAmount(form.selling_price) > 0)) { setError('Selling price must be greater than 0.'); return; }
 
     setLoading(true);
     setError(null);
@@ -66,15 +97,18 @@ export default function BarcodeAddScreen() {
         name: form.name.trim(),
         sku: form.sku.trim() || null,
         barcode: barcode.trim(),
-        cost_price: Number(form.cost_price) || 0,
-        selling_price: Number(form.selling_price),
-        reorder_threshold: 0,
-        unit: form.unit,
+        cost_price: parseAmount(form.cost_price || '0') || 0,
+        selling_price: parseAmount(form.selling_price),
+        stock_quantity: Number(form.stock_quantity) || 0,
+        reorder_threshold: form.reorder_threshold === '' ? 5 : Number(form.reorder_threshold) || 0,
+        unit: form.unit.trim() || 'piece',
       }, idempotencyKey.current, currentBusiness.currency_exponent);
       router.replace('/(app)/products');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to create product');
       setLoading(false);
+      // Typed a barcode that already exists: offer to add stock instead.
+      if (await checkExisting(barcode)) return;
+      setError(e instanceof Error ? e.message : 'Failed to create product');
     }
   };
 
@@ -91,6 +125,22 @@ export default function BarcodeAddScreen() {
         </View>
       )}
 
+      {done && !existing && (
+        <View style={styles.doneBox}>
+          <Check size={16} color={colors.success} />
+          <Text style={styles.doneText}>{done}</Text>
+        </View>
+      )}
+
+      {existing && currentBusiness ? (
+        <AddStockPanel
+          product={existing}
+          business={currentBusiness}
+          suppliers={suppliers.map((c) => ({ id: c.id, name: c.name }))}
+          onDone={(msg) => { setDone(msg); scanAgain(); }}
+          onCancel={scanAgain}
+        />
+      ) : (<>
       {/* Mode toggle */}
       <View style={styles.modeToggle}>
         <TouchableOpacity
@@ -192,14 +242,22 @@ export default function BarcodeAddScreen() {
           <Input label="SKU" value={form.sku} onChangeText={(v) => update('sku', v)} placeholder="SKU-007" />
           <View style={styles.row}>
             <View style={styles.halfInput}>
-          <Input label="Cost price" value={form.cost_price} onChangeText={(v) => update('cost_price', v)} placeholder={currentBusiness?.currency_exponent === 0 ? '0' : '0.00'} keyboardType="numeric" hint={`In ${currentBusiness?.currency ?? 'USD'}`} />
+              <MoneyInput label="Cost price" value={form.cost_price} onChangeText={(v) => update('cost_price', v)} decimals={decimals} currency={currencyCode} hint="What you pay your supplier" />
             </View>
             <View style={styles.halfInput}>
-          <Input label="Selling price *" value={form.selling_price} onChangeText={(v) => update('selling_price', v)} placeholder={currentBusiness?.currency_exponent === 0 ? '0' : '0.00'} keyboardType="numeric" hint={`In ${currentBusiness?.currency ?? 'USD'}`} />
+              <MoneyInput label="Selling price *" value={form.selling_price} onChangeText={(v) => update('selling_price', v)} decimals={decimals} currency={currencyCode} hint={`Customers pay this, in ${currencyCode}`} />
             </View>
           </View>
-          <Input label="Unit" value={form.unit} onChangeText={(v) => update('unit', v)} placeholder="piece, kg, liter..." />
-          <Text style={styles.stockHint}>Record stock when goods arrive using Purchases. This keeps stock and accounting in sync.</Text>
+          <View style={styles.row}>
+            <View style={styles.halfInput}>
+              <Input label="Stock on hand" value={form.stock_quantity} onChangeText={(v) => update('stock_quantity', v.replace(/[^\d]/g, ''))} placeholder="0" keyboardType="number-pad" hint="How many you have right now" />
+            </View>
+            <View style={styles.halfInput}>
+              <Input label="Low-stock alert at" value={form.reorder_threshold} onChangeText={(v) => update('reorder_threshold', v.replace(/[^\d]/g, ''))} placeholder="5" keyboardType="number-pad" hint="Warn me when stock falls to this" />
+            </View>
+          </View>
+          <Input label="Unit" value={form.unit} onChangeText={(v) => update('unit', v)} placeholder="piece, kg, litre…" />
+          <Text style={styles.stockHint}>Stock on hand is recorded in your books as opening stock at the cost price. Later deliveries go through Purchases.</Text>
 
           <View style={styles.buttonRow}>
             <Button label="Cancel" variant="outline" onPress={() => router.back()} />
@@ -207,6 +265,7 @@ export default function BarcodeAddScreen() {
           </View>
         </Card>
       )}
+      </>)}
     </ScrollView>
   );
 }
@@ -251,4 +310,6 @@ const styles = StyleSheet.create({
   halfInput: { flex: 1 } as any,
   buttonRow: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.lg } as any,
   stockHint: { fontSize: fontSizes.xs, color: colors.textSecondary, marginBottom: spacing.md } as any,
+  doneBox: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center', backgroundColor: colors.successBg, padding: spacing.md, borderRadius: 8, marginBottom: spacing.md } as any,
+  doneText: { flex: 1, fontSize: fontSizes.sm, color: colors.text } as any,
 });

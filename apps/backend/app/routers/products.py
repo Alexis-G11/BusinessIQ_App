@@ -1,19 +1,36 @@
 import hashlib
 import json
 import uuid
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import or_, select, text
+from sqlalchemy import func, or_, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models.inventory import InventoryTransaction
 from app.models.product import Product, ProductCategory
 from app.models.supplier import Supplier
+from app.models.accounting import Account
+from app.models.organization import Organization
 from app.money import validate_currency_precision
 from app.permissions import OrgContext, require_permission
+from app.security import check_user_limit
+from app.services.accounting.journal_service import JournalLineInput, create_and_post_journal_entry
+from app.services.audit import record_audit_event
+from app.services.product_import import (
+    MAX_BATCH,
+    ImportRow,
+    RowError,
+    find_in_batch_duplicates,
+    normalize_row,
+    opening_stock_value_cents,
+)
 
 router = APIRouter(prefix="/api/v1/products", tags=["products"])
 
@@ -99,6 +116,16 @@ async def _check_sku_free(db: AsyncSession, org_id: uuid.UUID, sku: str | None, 
         raise HTTPException(status_code=409, detail="This SKU is already used by another product")
 
 
+async def _check_barcode_free(db: AsyncSession, org_id: uuid.UUID, barcode: str | None, exclude_id=None) -> None:
+    if not barcode:
+        return
+    stmt = select(Product.id).where(Product.organization_id == org_id, Product.barcode == barcode)
+    if exclude_id is not None:
+        stmt = stmt.where(Product.id != exclude_id)
+    if await db.scalar(stmt) is not None:
+        raise HTTPException(status_code=409, detail="This barcode is already used by another product")
+
+
 async def _get_product(db: AsyncSession, org_id: uuid.UUID, product_id: uuid.UUID) -> Product:
     product = await db.scalar(
         select(Product).where(Product.id == product_id, Product.organization_id == org_id)
@@ -109,12 +136,44 @@ async def _get_product(db: AsyncSession, org_id: uuid.UUID, product_id: uuid.UUI
     return product
 
 
+async def _post_opening_stock(db: AsyncSession, ctx: OrgContext, value_cents: int, description: str) -> None:
+    """Dr Inventory / Cr Owner Capital for stock the business already owned."""
+    accounts = dict(
+        (
+            await db.execute(
+                select(Account.account_code, Account.id).where(
+                    Account.organization_id == ctx.organization_id,
+                    Account.account_code.in_(["1200", "3000"]),
+                )
+            )
+        ).all()
+    )
+    if "1200" not in accounts or "3000" not in accounts:
+        raise HTTPException(status_code=500, detail="Accounting is not set up for this business")
+    org = await db.get(Organization, ctx.organization_id)
+    entry_day = datetime.now(ZoneInfo(org.timezone or "UTC")).date() if org else date.today()
+    amount = Decimal(value_cents) / Decimal(100)
+    await create_and_post_journal_entry(
+        db,
+        ctx.organization_id,
+        entry_day,
+        [
+            JournalLineInput(account_id=accounts["1200"], debit=amount, description="Opening stock"),
+            JournalLineInput(account_id=accounts["3000"], credit=amount, description="Opening stock contributed by owner"),
+        ],
+        description=description,
+        source_type="opening_stock",
+        posted_by=ctx.user.id,
+        commit=False,
+    )
+
+
 @router.get("", response_model=list[ProductOut])
 async def list_products(
     q: str | None = Query(default=None, max_length=100),
     active_only: bool = True,
     low_stock: bool = False,
-    limit: int = Query(default=50, ge=1, le=200),
+    limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     ctx: OrgContext = Depends(require_permission("products.view")),
     db: AsyncSession = Depends(get_db),
@@ -168,6 +227,7 @@ async def create_product(
 
     await _check_refs(db, ctx.organization_id, body.category_id, body.supplier_id)
     await _check_sku_free(db, ctx.organization_id, body.sku)
+    await _check_barcode_free(db, ctx.organization_id, body.barcode)
 
     product = Product(
         organization_id=ctx.organization_id,
@@ -189,11 +249,333 @@ async def create_product(
                 resulting_quantity=body.initial_stock,
                 reference_type="product",
                 reference_id=product.id,
+                created_by=ctx.user.id,
+                reason="opening_stock",
             )
         )
+        value_cents = body.initial_stock * (body.cost_price_cents or 0)
+        if value_cents > 0:
+            await _post_opening_stock(db, ctx, value_cents, f"Opening stock: {product.name}")
     await db.commit()
     await db.refresh(product)
     return product
+
+
+# ---------------------------------------------------------------------------
+# Fast exact lookup (barcode scanners, POS)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/lookup", response_model=ProductOut)
+async def lookup_product(
+    code: str = Query(min_length=1, max_length=64),
+    ctx: OrgContext = Depends(require_permission("products.view")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Find one product by exact barcode or SKU (uses the unique indexes)."""
+    code = code.strip()
+    product = await db.scalar(
+        select(Product)
+        .where(Product.organization_id == ctx.organization_id, Product.barcode == code)
+        .limit(1)
+    )
+    if product is None:
+        product = await db.scalar(
+            select(Product)
+            .where(Product.organization_id == ctx.organization_id, func.lower(Product.sku) == code.lower())
+            .limit(1)
+        )
+    if product is None:
+        raise HTTPException(status_code=404, detail="No product has this barcode or SKU")
+    return product
+
+
+@router.get("/count")
+async def count_products(
+    active_only: bool = True,
+    ctx: OrgContext = Depends(require_permission("products.view")),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = select(func.count()).select_from(Product).where(Product.organization_id == ctx.organization_id)
+    if active_only:
+        stmt = stmt.where(Product.is_active.is_(True))
+    return {"count": int(await db.scalar(stmt) or 0)}
+
+
+# ---------------------------------------------------------------------------
+# Bulk import: the app sends parsed CSV/Excel rows in batches
+# ---------------------------------------------------------------------------
+
+
+class ImportRowIn(BaseModel):
+    row_number: int = Field(ge=0)
+    name: str | None = None
+    sku: str | None = None
+    barcode: str | None = None
+    unit: str | None = None
+    category: str | None = None
+    description: str | None = None
+    cost_price: str | None = None
+    selling_price: str | None = None
+    reorder_level: str | None = None
+    opening_stock: str | None = None
+    active: str | None = None
+
+
+class ImportBatchIn(BaseModel):
+    mode: Literal["create_or_update", "create_only"] = "create_or_update"
+    rows: list[ImportRowIn] = Field(min_length=1, max_length=MAX_BATCH)
+
+
+class ImportRowError(BaseModel):
+    row_number: int
+    message: str
+
+
+class ImportBatchOut(BaseModel):
+    received: int
+    created: int
+    updated: int
+    skipped: int
+    errors: list[ImportRowError]
+    warnings: list[ImportRowError]
+    opening_stock_units: int
+    opening_stock_value_cents: int
+
+
+def _row_key(batch_key: str, row: ImportRow) -> str:
+    return f"import:{batch_key}:{row.row_number}"
+
+
+def _row_hash(row: ImportRow) -> str:
+    return hashlib.sha256(json.dumps(row.__dict__, sort_keys=True, default=str).encode()).hexdigest()
+
+
+@router.post("/import", response_model=ImportBatchOut)
+async def import_products(
+    body: ImportBatchIn,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
+    ctx: OrgContext = Depends(require_permission("products.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Create or update up to 2,000 products in one transaction.
+
+    * Rows are matched to existing products by barcode, then SKU.
+    * Opening stock is only applied to NEW products. It is recorded as an
+      inventory movement and one journal entry (Inventory / Owner Capital), so
+      the balance sheet stays correct.
+    * Re-sending the same batch with the same Idempotency-Key never duplicates
+      products: already-imported rows are reported as skipped.
+    """
+    check_user_limit("import", str(ctx.user.id))
+    exponent = ctx.currency_exponent
+    errors: dict[int, str] = {}
+    warnings: list[ImportRowError] = []
+    parsed: list[ImportRow] = []
+    for raw in body.rows:
+        try:
+            parsed.append(normalize_row(raw.model_dump(), exponent, require_price=False))
+        except RowError as exc:
+            errors[raw.row_number] = str(exc)
+    errors.update(find_in_batch_duplicates(parsed))
+    rows = [row for row in parsed if row.row_number not in errors]
+
+    # Serialise imports per business so SKU/barcode uniqueness checks cannot race.
+    await db.execute(
+        text("select pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": f"product-import:{ctx.organization_id}"},
+    )
+
+    # Rows already created by an earlier attempt of this same batch.
+    row_keys = {_row_key(idempotency_key, row): row for row in rows}
+    already = set()
+    if row_keys:
+        already = set(
+            (
+                await db.execute(
+                    select(Product.idempotency_key).where(
+                        Product.organization_id == ctx.organization_id,
+                        Product.idempotency_key.in_(list(row_keys)),
+                    )
+                )
+            ).scalars().all()
+        )
+
+    barcodes = [row.barcode for row in rows if row.barcode]
+    skus = [row.sku.lower() for row in rows if row.sku]
+    existing_by_barcode: dict[str, Product] = {}
+    existing_by_sku: dict[str, Product] = {}
+    if barcodes or skus:
+        conditions = []
+        if barcodes:
+            conditions.append(Product.barcode.in_(barcodes))
+        if skus:
+            conditions.append(func.lower(Product.sku).in_(skus))
+        found = (
+            await db.execute(
+                select(Product)
+                .where(Product.organization_id == ctx.organization_id, or_(*conditions))
+                .with_for_update()
+            )
+        ).scalars().all()
+        for product in found:
+            if product.barcode:
+                existing_by_barcode[product.barcode] = product
+            if product.sku:
+                existing_by_sku[product.sku.lower()] = product
+
+    # Categories by name (case-insensitive), created on demand.
+    category_names = {row.category.strip() for row in rows if row.category}
+    categories: dict[str, uuid.UUID] = {}
+    if category_names:
+        lowered = [name.lower() for name in category_names]
+        for cat_id, cat_name in (
+            await db.execute(
+                select(ProductCategory.id, ProductCategory.name).where(
+                    ProductCategory.organization_id == ctx.organization_id,
+                    func.lower(ProductCategory.name).in_(lowered),
+                )
+            )
+        ).all():
+            categories[cat_name.lower()] = cat_id
+        for name in sorted(category_names):
+            if name.lower() not in categories:
+                category = ProductCategory(organization_id=ctx.organization_id, name=name)
+                db.add(category)
+                await db.flush()
+                categories[name.lower()] = category.id
+
+    created_products: list[tuple[Product, ImportRow]] = []
+    created = updated = skipped = 0
+    for row in rows:
+        key = _row_key(idempotency_key, row)
+        if key in already:
+            skipped += 1
+            continue
+        match = (existing_by_barcode.get(row.barcode) if row.barcode else None) or (
+            existing_by_sku.get(row.sku.lower()) if row.sku else None
+        )
+        category_id = categories.get(row.category.lower()) if row.category else None
+        if match is not None:
+            if body.mode == "create_only":
+                skipped += 1
+                warnings.append(ImportRowError(row_number=row.row_number, message="already exists; left unchanged"))
+                continue
+            # Barcode/SKU on the row must not belong to a different product.
+            if row.sku and row.sku.lower() in existing_by_sku and existing_by_sku[row.sku.lower()].id != match.id:
+                errors[row.row_number] = f"SKU {row.sku} belongs to another product"
+                continue
+            if row.barcode and row.barcode in existing_by_barcode and existing_by_barcode[row.barcode].id != match.id:
+                errors[row.row_number] = f"barcode {row.barcode} belongs to another product"
+                continue
+            match.name = row.name
+            if row.sku:
+                match.sku = row.sku
+            if row.barcode:
+                match.barcode = row.barcode
+            if row.unit:
+                match.unit = row.unit
+            if row.description:
+                match.description = row.description
+            if category_id:
+                match.category_id = category_id
+            if row.cost_price_cents is not None:
+                match.cost_price_cents = row.cost_price_cents
+            if row.selling_price_cents is not None:
+                match.selling_price_cents = row.selling_price_cents
+            if row.reorder_level is not None:
+                match.reorder_level = row.reorder_level
+            if row.is_active is not None:
+                match.is_active = row.is_active
+            if row.opening_stock:
+                warnings.append(ImportRowError(
+                    row_number=row.row_number,
+                    message="stock is not changed for existing products; use a stock count or purchase",
+                ))
+            updated += 1
+            continue
+
+        if row.selling_price_cents is None:
+            errors[row.row_number] = "selling price is required for new products"
+            continue
+        product = Product(
+            organization_id=ctx.organization_id,
+            name=row.name,
+            sku=row.sku,
+            barcode=row.barcode,
+            unit=row.unit or "piece",
+            description=row.description,
+            category_id=category_id,
+            cost_price_cents=row.cost_price_cents or 0,
+            selling_price_cents=row.selling_price_cents,
+            reorder_level=row.reorder_level if row.reorder_level is not None else 5,
+            stock_quantity=row.opening_stock,
+            is_active=True if row.is_active is None else row.is_active,
+            idempotency_key=key,
+            idempotency_request_hash=_row_hash(row),
+        )
+        db.add(product)
+        created_products.append((product, row))
+        if row.barcode:
+            existing_by_barcode[row.barcode] = product
+        if row.sku:
+            existing_by_sku[row.sku.lower()] = product
+        created += 1
+
+    await db.flush()
+
+    stock_rows = [(p, r) for p, r in created_products if r.opening_stock > 0]
+    for product, row in stock_rows:
+        db.add(InventoryTransaction(
+            organization_id=ctx.organization_id,
+            product_id=product.id,
+            movement_type="opening_balance",
+            quantity_change=row.opening_stock,
+            resulting_quantity=row.opening_stock,
+            reference_type="product_import",
+            reference_id=product.id,
+            created_by=ctx.user.id,
+            reason="opening_stock",
+        ))
+    value_cents = opening_stock_value_cents(
+        [(row.opening_stock, product.cost_price_cents or 0) for product, row in stock_rows]
+    )
+    if value_cents > 0:
+        await _post_opening_stock(db, ctx, value_cents, f"Opening stock: {len(stock_rows)} imported products")
+
+    if created or updated:
+        record_audit_event(
+            db,
+            organization_id=ctx.organization_id,
+            actor_user_id=ctx.user.id,
+            action="products.imported",
+            target_type="product_import",
+            target_id=None,
+            details={
+                "created": created,
+                "updated": updated,
+                "opening_stock_units": sum(r.opening_stock for _, r in stock_rows),
+            },
+        )
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Another change touched the same SKUs or barcodes. Retry this batch.",
+        )
+
+    return ImportBatchOut(
+        received=len(body.rows),
+        created=created,
+        updated=updated,
+        skipped=skipped,
+        errors=[ImportRowError(row_number=n, message=m) for n, m in sorted(errors.items())],
+        warnings=warnings,
+        opening_stock_units=sum(r.opening_stock for _, r in stock_rows),
+        opening_stock_value_cents=value_cents,
+    )
 
 
 @router.get("/{product_id}", response_model=ProductOut)
@@ -232,6 +614,8 @@ async def update_product(
     await _check_refs(db, ctx.organization_id, values.get("category_id"), values.get("supplier_id"))
     if "sku" in values:
         await _check_sku_free(db, ctx.organization_id, values["sku"], exclude_id=product.id)
+    if "barcode" in values:
+        await _check_barcode_free(db, ctx.organization_id, values["barcode"], exclude_id=product.id)
 
     for key, value in values.items():
         setattr(product, key, value)

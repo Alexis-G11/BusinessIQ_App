@@ -1,6 +1,6 @@
 import uuid
 from datetime import date, datetime
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import UUID
 from app.database import Base
@@ -23,7 +23,7 @@ class Payment(Base):
     customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("customers.id"), nullable=True)
     supplier_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("suppliers.id"), nullable=True)
     method: Mapped[str] = mapped_column(String, nullable=False)  # cash|bank|card|mobile_money|other
-    amount_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    amount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
     direction: Mapped[str] = mapped_column(String, nullable=False)  # "in" (customer paid us) | "out" (we paid supplier/expense)
     payment_date: Mapped[date] = mapped_column(Date, default=date.today)
     note: Mapped[str] = mapped_column(Text, nullable=True)
@@ -43,4 +43,4 @@ class PaymentAllocation(Base):
     payment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("payments.id"))
     reference_type: Mapped[str] = mapped_column(String, nullable=False)  # "sale" | "purchase" | "expense"
     reference_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
-    amount_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    amount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)

@@ -18,6 +18,9 @@ class User(Base):
     pending_phone_number: Mapped[str | None] = mapped_column(String, nullable=True)
     phone_verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     email: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    # True once the user has a verified authenticator-app (TOTP) factor in Supabase.
+    # The API then refuses tokens that have not completed the second factor (aal2).
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     @property

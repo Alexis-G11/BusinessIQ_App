@@ -10,13 +10,32 @@ from decimal import Decimal
 
 _HUNDRED = Decimal(100)
 _LEGACY_SCALE = 2
-_ZERO_DECIMAL_CURRENCIES = frozenset({"RWF", "UGX", "XAF", "XOF"})
+# ISO 4217 currencies a business can choose. Storage holds hundredths of the major
+# unit, so currencies with three minor digits (BHD, IQD, JOD, KWD, LYD, OMR, TND)
+# are not offered; those businesses can keep their books in USD or EUR.
+_ZERO_DECIMAL_CURRENCIES = frozenset({
+    "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "PYG", "RWF", "UGX",
+    "VND", "VUV", "XAF", "XOF", "XPF",
+})
+_TWO_DECIMAL_CURRENCIES = frozenset({
+    "AED", "AFN", "ALL", "AMD", "ANG", "AOA", "ARS", "AUD", "AWG", "AZN", "BAM", "BBD", "BDT",
+    "BMD", "BND", "BOB", "BRL", "BSD", "BTN", "BWP", "BYN", "BZD", "CAD", "CDF", "CHF", "CNY",
+    "COP", "CRC", "CUP", "CVE", "CZK", "DKK", "DOP", "DZD", "EGP", "ERN", "ETB", "EUR", "FJD",
+    "FKP", "GBP", "GEL", "GHS", "GIP", "GMD", "GTQ", "GYD", "HKD", "HNL", "HTG", "HUF", "IDR",
+    "ILS", "INR", "IRR", "JMD", "KES", "KGS", "KHR", "KPW", "KYD", "KZT", "LAK", "LBP", "LKR",
+    "LRD", "LSL", "MAD", "MDL", "MGA", "MKD", "MMK", "MNT", "MOP", "MRU", "MUR", "MVR", "MWK",
+    "MXN", "MYR", "MZN", "NAD", "NGN", "NIO", "NOK", "NPR", "NZD", "PAB", "PEN", "PGK", "PHP",
+    "PKR", "PLN", "QAR", "RON", "RSD", "RUB", "SAR", "SBD", "SCR", "SDG", "SEK", "SGD", "SHP",
+    "SLE", "SOS", "SRD", "SSP", "STN", "SVC", "SYP", "SZL", "THB", "TJS", "TMT", "TOP", "TRY",
+    "TTD", "TWD", "TZS", "UAH", "USD", "UYU", "UZS", "VES", "WST", "XCD", "XCG", "YER", "ZAR",
+    "ZMW", "ZWG",
+})
+SUPPORTED_CURRENCIES = _ZERO_DECIMAL_CURRENCIES | _TWO_DECIMAL_CURRENCIES
 
 
 def currency_exponent(currency: str) -> int:
-    """Return the configured ISO currency fraction digits for supported currencies.
+    """Return the ISO minor-unit digits (0 or 2) for a supported currency.
 
-    The API currently supports currencies with zero or two minor-unit digits.
     Persist the exponent on each organization so legacy businesses retain their
     original two-decimal interpretation after this policy is introduced.
     """

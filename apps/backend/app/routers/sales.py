@@ -13,6 +13,8 @@ from app.models.organization import Organization
 from app.models.product import Product
 from app.models.sales import Sale
 from app.permissions import OrgContext, require_permission
+from app.security import check_user_limit
+from app.services.sales_import import MAX_LINES, import_sales_batch
 from app.services.sales_service import SaleItemInput, SalePaymentInput, create_sale, load_sale
 from app.services.sales_calc import SaleError, compute_totals
 
@@ -28,21 +30,21 @@ class SaleItemIn(BaseModel):
 
 class SalePaymentIn(BaseModel):
     method: PaymentMethod
-    amount_cents: int = Field(gt=0, le=2_000_000_000)
+    amount_cents: int = Field(gt=0, le=1_000_000_000_000_000)
 
 
 class SaleCreate(BaseModel):
     customer_id: uuid.UUID | None = None
     items: list[SaleItemIn] = Field(min_length=1, max_length=100)
     payments: list[SalePaymentIn] = Field(default_factory=list, max_length=10)
-    discount_cents: int = Field(default=0, ge=0, le=2_000_000_000)
+    discount_cents: int = Field(default=0, ge=0, le=1_000_000_000_000_000)
     notes: str | None = Field(default=None, max_length=500)
     sale_date: date | None = None  # defaults to today in the business's timezone
 
 
 class SaleQuoteIn(BaseModel):
     items: list[SaleItemIn] = Field(min_length=1, max_length=100)
-    discount_cents: int = Field(default=0, ge=0, le=2_000_000_000)
+    discount_cents: int = Field(default=0, ge=0, le=1_000_000_000_000_000)
 
 
 class SaleQuoteLineOut(BaseModel):
@@ -240,6 +242,7 @@ async def list_sales(
     date_to: date | None = None,
     customer_id: uuid.UUID | None = None,
     payment_status: Literal["paid", "partial", "unpaid"] | None = None,
+    with_customer: bool = False,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     ctx: OrgContext = Depends(require_permission("sales.view")),
@@ -258,6 +261,8 @@ async def list_sales(
         stmt = stmt.where(Sale.customer_id == customer_id)
     if payment_status is not None:
         stmt = stmt.where(Sale.payment_status == payment_status)
+    if with_customer:
+        stmt = stmt.where(Sale.customer_id.is_not(None))
     stmt = stmt.order_by(Sale.sale_date.desc(), Sale.created_at.desc()).limit(limit).offset(offset)
     rows = (await db.execute(stmt)).all()
     return [
@@ -285,3 +290,73 @@ async def get_sale(
     db: AsyncSession = Depends(get_db),
 ):
     return await _sale_out(db, ctx.organization_id, sale_id)
+
+
+# ---------------------------------------------------------------------------
+# Upload sales recorded in another system (POS / till export)
+# ---------------------------------------------------------------------------
+
+
+class SalesImportRow(BaseModel):
+    row_number: int = Field(ge=1)
+    date: str | None = Field(default=None, max_length=40)
+    receipt: str | None = Field(default=None, max_length=100)
+    barcode: str | None = Field(default=None, max_length=64)
+    sku: str | None = Field(default=None, max_length=64)
+    product: str | None = Field(default=None, max_length=200)
+    quantity: str | None = Field(default=None, max_length=30)
+    unit_price: str | None = Field(default=None, max_length=40)
+    line_total: str | None = Field(default=None, max_length=40)
+    discount: str | None = Field(default=None, max_length=40)
+    payment_method: str | None = Field(default=None, max_length=60)
+
+
+class SalesImportIn(BaseModel):
+    rows: list[SalesImportRow] = Field(min_length=1, max_length=MAX_LINES)
+    date_order: Literal["dmy", "mdy"] = "dmy"
+    default_payment_method: Literal["cash", "card", "mobile_money", "bank", "other"] = "cash"
+
+
+class SalesImportIssue(BaseModel):
+    row_number: int
+    message: str
+
+
+class SalesImportOut(BaseModel):
+    receipts_created: int
+    receipts_already_imported: int
+    lines_imported: int
+    revenue_cents: int
+    errors: list[SalesImportIssue]
+    warnings: list[SalesImportIssue]
+
+
+@router.post("/import", response_model=SalesImportOut)
+async def import_sales(
+    body: SalesImportIn,
+    ctx: OrgContext = Depends(require_permission("sales.create")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Record up to 2,000 receipt lines exported from a POS, in one transaction.
+
+    Lines are grouped into receipts by receipt number (keep each receipt's lines
+    in the same upload batch). A receipt that was imported before is skipped, so
+    uploading the same file again never counts a sale twice.
+    """
+    check_user_limit("import", str(ctx.user.id))
+    result = await import_sales_batch(
+        db,
+        organization_id=ctx.organization_id,
+        user_id=ctx.user.id,
+        rows=[r.model_dump() for r in body.rows],
+        date_order=body.date_order,
+        default_method=body.default_payment_method,
+    )
+    return SalesImportOut(
+        receipts_created=result.receipts_created,
+        receipts_already_imported=result.receipts_already_imported,
+        lines_imported=result.lines_imported,
+        revenue_cents=result.revenue_cents,
+        errors=[SalesImportIssue(**e) for e in result.errors],
+        warnings=[SalesImportIssue(**w) for w in result.warnings],
+    )

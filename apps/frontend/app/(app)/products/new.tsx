@@ -5,6 +5,7 @@ import { useBusiness } from '@/context/BusinessContext';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { MoneyInput, parseAmount } from '@/components/ui/MoneyInput';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 import { productApi } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
@@ -25,9 +26,11 @@ export default function NewProductScreen() {
     description: '',
     cost_price: '',
     selling_price: '',
+    stock_quantity: '',
     reorder_threshold: '',
     unit: 'piece',
   });
+  const decimals = currentBusiness?.currency_exponent ?? 2;
 
   const update = (key: string, value: string) => {
     idempotencyKey.current = createIdempotencyKey();
@@ -40,8 +43,12 @@ export default function NewProductScreen() {
       setError('Product name is required.');
       return;
     }
-    if (!form.selling_price || Number(form.selling_price) <= 0) {
+    if (!form.selling_price || !(parseAmount(form.selling_price) > 0)) {
       setError('Selling price must be greater than 0.');
+      return;
+    }
+    if (form.stock_quantity && !/^\d+$/.test(form.stock_quantity)) {
+      setError('Stock on hand must be a whole number.');
       return;
     }
 
@@ -54,10 +61,11 @@ export default function NewProductScreen() {
         sku: form.sku.trim() || null,
         barcode: form.barcode.trim() || null,
         description: form.description.trim() || null,
-        cost_price: Number(form.cost_price) || 0,
-        selling_price: Number(form.selling_price),
-        reorder_threshold: Number(form.reorder_threshold) || 0,
-        unit: form.unit,
+        cost_price: parseAmount(form.cost_price || '0') || 0,
+        selling_price: parseAmount(form.selling_price),
+        stock_quantity: Number(form.stock_quantity) || 0,
+        reorder_threshold: form.reorder_threshold === '' ? 5 : Number(form.reorder_threshold) || 0,
+        unit: form.unit.trim() || 'piece',
       }, idempotencyKey.current, currentBusiness.currency_exponent);
       router.replace('/(app)/products');
     } catch (e) {
@@ -96,14 +104,21 @@ export default function NewProductScreen() {
         <Input label="Description" value={form.description} onChangeText={(v) => update('description', v)} placeholder="Product description" multiline numberOfLines={3} />
         <View style={styles.row}>
           <View style={styles.halfInput}>
-            <Input label="Cost price" value={form.cost_price} onChangeText={(v) => update('cost_price', v)} placeholder={currentBusiness.currency_exponent === 0 ? '0' : '0.00'} keyboardType="numeric" hint={`In ${currentBusiness.currency}`} />
+            <MoneyInput label="Cost price" value={form.cost_price} onChangeText={(v) => update('cost_price', v)} decimals={decimals} currency={currentBusiness.currency} hint="What you pay your supplier" />
           </View>
           <View style={styles.halfInput}>
-            <Input label="Selling price *" value={form.selling_price} onChangeText={(v) => update('selling_price', v)} placeholder={currentBusiness.currency_exponent === 0 ? '0' : '0.00'} keyboardType="numeric" hint={`In ${currentBusiness.currency}`} />
+            <MoneyInput label="Selling price *" value={form.selling_price} onChangeText={(v) => update('selling_price', v)} decimals={decimals} currency={currentBusiness.currency} hint={`Customers pay this, in ${currentBusiness.currency.toUpperCase()}`} />
           </View>
         </View>
-        <Input label="Reorder threshold" value={form.reorder_threshold} onChangeText={(v) => update('reorder_threshold', v)} placeholder="5" keyboardType="numeric" hint="Alert when stock drops to this level" />
-        <Text style={styles.stockHint}>Record stock when goods arrive using Purchases. This keeps stock and accounting in sync.</Text>
+        <View style={styles.row}>
+          <View style={styles.halfInput}>
+            <Input label="Stock on hand" value={form.stock_quantity} onChangeText={(v) => update('stock_quantity', v.replace(/[^\d]/g, ''))} placeholder="0" keyboardType="number-pad" hint="How many you have right now" />
+          </View>
+          <View style={styles.halfInput}>
+            <Input label="Low-stock alert at" value={form.reorder_threshold} onChangeText={(v) => update('reorder_threshold', v.replace(/[^\d]/g, ''))} placeholder="5" keyboardType="number-pad" hint="Warn me when stock falls to this" />
+          </View>
+        </View>
+        <Text style={styles.stockHint}>Stock on hand is recorded in your books as opening stock at the cost price. Later deliveries go through Purchases.</Text>
         <Input label="Unit" value={form.unit} onChangeText={(v) => update('unit', v)} placeholder="piece, kg, liter..." />
 
         <View style={styles.buttonRow}>

@@ -1,6 +1,6 @@
 import uuid
 from datetime import date, datetime
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import UUID
 from app.database import Base
@@ -28,8 +28,8 @@ class Purchase(Base):
     reference: Mapped[str] = mapped_column(String, nullable=False)
     purchase_date: Mapped[date] = mapped_column(Date, default=date.today)
     status: Mapped[str] = mapped_column(String, default="received")  # ordered|received|cancelled
-    total_cents: Mapped[int] = mapped_column(Integer, nullable=False)
-    amount_paid_cents: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    amount_paid_cents: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String, nullable=True)
     note: Mapped[str] = mapped_column(Text, nullable=True)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -45,5 +45,5 @@ class PurchaseItem(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, default=uuid.uuid4)
     purchase_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("purchases.id"))
     product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("products.id"))
-    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
-    unit_cost_cents: Mapped[int] = mapped_column(Integer, nullable=False)  # what you paid, this time
+    quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    unit_cost_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)  # what you paid, this time

@@ -8,9 +8,10 @@ import * as LucideIcons from 'lucide-react-native';
 interface SidebarProps {
   collapsed: boolean;
   onToggle: () => void;
+  onNavigate?: () => void;
 }
 
-export function Sidebar({ collapsed, onToggle }: SidebarProps) {
+export function Sidebar({ collapsed, onToggle, onNavigate }: SidebarProps) {
   const router = useRouter();
   const pathname = usePathname();
 
@@ -20,9 +21,16 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
     return <Icon size={size} color={color} strokeWidth={2} />;
   };
 
-  const isActive = (href: string) => {
-    const path = href.replace('/(app)', '');
+  const matches = (href: string) => {
+    const path = href.replace('/(app)', '') || '/';
+    if (path === '/') return pathname === '/';
     return pathname === path || pathname.startsWith(path + '/');
+  };
+  // Only the most specific matching entry is highlighted (e.g. "Upload sales", not also "Sales & POS").
+  const isActive = (href: string) => {
+    if (!matches(href)) return false;
+    const length = href.length;
+    return !navSections.some((section) => section.items.some((item) => item.href.length > length && matches(item.href)));
   };
 
   return (
@@ -55,7 +63,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
               return (
                 <TouchableOpacity
                   key={item.href}
-                  onPress={() => router.push(item.href as any)}
+                  onPress={() => { router.push(item.href as any); onNavigate?.(); }}
                   style={[styles.navItem, active && styles.navItemActive]}
                   activeOpacity={0.7}
                 >
@@ -149,7 +157,7 @@ const styles = StyleSheet.create({
     gap: 12,
   } as any,
   navItemActive: {
-    backgroundColor: '#E0EAFB',
+    backgroundColor: colors.mint,
   } as any,
   navIconWrap: {
     width: 24,

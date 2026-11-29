@@ -41,8 +41,8 @@ class ExpenseAccountOut(BaseModel):
 
 class ExpenseIn(BaseModel):
     category_id: uuid.UUID
-    amount_cents: int = Field(gt=0, le=2_000_000_000)
-    amount_paid_cents: int = Field(default=0, ge=0, le=2_000_000_000)
+    amount_cents: int = Field(gt=0, le=1_000_000_000_000_000)
+    amount_paid_cents: int = Field(default=0, ge=0, le=1_000_000_000_000_000)
     payment_method: PaymentMethod | None = None
     incurred_at: date
     supplier_id: uuid.UUID | None = None

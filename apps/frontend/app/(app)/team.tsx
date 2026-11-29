@@ -196,7 +196,7 @@ const styles = StyleSheet.create({
   label: { fontSize: fontSizes.sm, fontWeight: fontWeights.medium, color: colors.text, marginBottom: spacing.xs } as any,
   roleChips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm } as any,
   roleChip: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface } as any,
-  roleChipSelected: { borderColor: colors.blue, backgroundColor: '#E0EAFB' } as any,
+  roleChipSelected: { borderColor: colors.blue, backgroundColor: colors.mint } as any,
   roleChipText: { fontSize: fontSizes.sm, color: colors.textSecondary, textTransform: 'capitalize' } as any,
   roleChipTextSelected: { color: colors.blue, fontWeight: fontWeights.semibold } as any,
   modalButtons: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.sm } as any,

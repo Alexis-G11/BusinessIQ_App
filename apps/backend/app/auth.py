@@ -41,6 +41,7 @@ class AuthPayload:
     """Who the token says you are. Nothing here has touched our own database yet."""
     user_id: uuid.UUID
     email: str | None
+    aal: str = "aal1"  # Supabase assurance level: aal2 means a second factor was used
 
 
 def _unauthorized(detail: str = "Invalid or expired token") -> HTTPException:
@@ -92,7 +93,7 @@ async def get_auth_payload(
     except ValueError as exc:
         raise _unauthorized() from exc
 
-    return AuthPayload(user_id=user_id, email=claims.get("email"))
+    return AuthPayload(user_id=user_id, email=claims.get("email"), aal=str(claims.get("aal") or "aal1"))
 
 
 async def get_current_user(
@@ -105,4 +106,11 @@ async def get_current_user(
     if user is None:
         # Logged in with Supabase, but business sign-up was never completed.
         raise HTTPException(status_code=403, detail="Account setup is not complete")
+    if user.mfa_enabled and payload.aal != "aal2":
+        # The account has an authenticator app: a password-only session is not enough.
+        raise HTTPException(
+            status_code=401,
+            detail="Two-factor verification required",
+            headers={"WWW-Authenticate": 'Bearer error="insufficient_user_authentication"'},
+        )
     return user

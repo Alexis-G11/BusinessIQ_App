@@ -6,6 +6,7 @@ import { useContacts } from '@/hooks/useBusinessData';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { MoneyInput, parseAmount } from '@/components/ui/MoneyInput';
 import { LoadingState } from '@/components/ui/States';
 import { paymentApi } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
@@ -35,7 +36,7 @@ export default function NewPaymentScreen() {
     if (!currentBusiness || !session?.user) return;
     const contact = contacts.find((c) => c.id === contactId);
     if (!contact) { setError('Select a contact.'); return; }
-    if (!amount || Number(amount) <= 0) { setError('Amount must be greater than 0.'); return; }
+    if (!amount || !(parseAmount(amount) > 0)) { setError('Amount must be greater than 0.'); return; }
 
     setSubmitting(true);
     setError(null);
@@ -44,7 +45,7 @@ export default function NewPaymentScreen() {
         contact_id: contact.id,
         contact_name: contact.name,
         contact_type: paymentType as ContactType,
-        amount: Number(amount),
+        amount: parseAmount(amount),
         payment_method: paymentMethod,
         payment_date: paymentDate,
         reference: reference.trim() || null,
@@ -92,7 +93,7 @@ export default function NewPaymentScreen() {
           </View>
         )}
 
-        <Input label="Amount *" value={amount} onChangeText={setAmount} placeholder={currentBusiness?.currency_exponent === 0 ? '0' : '0.00'} keyboardType="numeric" hint={currentBusiness?.currency} />
+        <MoneyInput label="Amount *" value={amount} onChangeText={setAmount} decimals={currentBusiness?.currency_exponent ?? 2} currency={currentBusiness?.currency} />
 
         <Text style={styles.label}>Payment Method</Text>
         <View style={styles.methodRow}>
@@ -127,19 +128,19 @@ const styles = StyleSheet.create({
   sectionLabel: { fontSize: fontSizes.sm, fontWeight: fontWeights.semibold, color: colors.text, marginBottom: spacing.sm } as any,
   typeRow: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.lg } as any,
   typeBtn: { flex: 1, paddingVertical: spacing.md, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center' } as any,
-  typeBtnActive: { borderColor: colors.blue, backgroundColor: '#E0EAFB' } as any,
+  typeBtnActive: { borderColor: colors.blue, backgroundColor: colors.mint } as any,
   typeBtnText: { fontSize: fontSizes.sm, color: colors.textSecondary } as any,
   typeBtnTextActive: { color: colors.blue, fontWeight: fontWeights.semibold } as any,
   label: { fontSize: fontSizes.sm, fontWeight: fontWeights.medium, color: colors.text, marginBottom: spacing.xs, marginTop: spacing.sm } as any,
   emptyText: { fontSize: fontSizes.sm, color: colors.textSecondary, paddingVertical: spacing.md } as any,
   contactChips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md } as any,
   chip: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface } as any,
-  chipSelected: { borderColor: colors.blue, backgroundColor: '#E0EAFB' } as any,
+  chipSelected: { borderColor: colors.blue, backgroundColor: colors.mint } as any,
   chipText: { fontSize: fontSizes.sm, color: colors.text } as any,
   chipTextSelected: { color: colors.blue, fontWeight: fontWeights.semibold } as any,
   methodRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md } as any,
   methodChip: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface } as any,
-  methodChipSelected: { borderColor: colors.blue, backgroundColor: '#E0EAFB' } as any,
+  methodChipSelected: { borderColor: colors.blue, backgroundColor: colors.mint } as any,
   methodText: { fontSize: fontSizes.sm, color: colors.text, textTransform: 'capitalize' } as any,
   methodTextSelected: { color: colors.blue, fontWeight: fontWeights.semibold } as any,
   buttonRow: { flexDirection: 'row', gap: spacing.md } as any,

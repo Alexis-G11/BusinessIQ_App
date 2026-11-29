@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, date
-from sqlalchemy import CheckConstraint, DateTime, Date, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, Date, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import UUID
 from app.database import Base
@@ -43,8 +43,8 @@ class Expense(Base):
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
     category_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("expense_categories.id"), nullable=True)
     supplier_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("suppliers.id"), nullable=True)
-    amount_cents: Mapped[int] = mapped_column(Integer, nullable=False)
-    amount_paid_cents: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    amount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    amount_paid_cents: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String, nullable=True)
     description: Mapped[str] = mapped_column(Text, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)

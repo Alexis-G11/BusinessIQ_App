@@ -32,9 +32,9 @@ export default function InvoicesScreen() {
       <View style={styles.header}>
         <View>
           <Text style={styles.pageTitle}>Invoices</Text>
-          <Text style={styles.pageSubtitle}>{invoices.length} invoices</Text>
+          <Text style={styles.pageSubtitle}>{invoices.length} invoices · sales to named customers, due in 30 days</Text>
         </View>
-        <Button label="New Invoice" onPress={() => router.push('/(app)/invoices/new' as any)} leftIcon={<Plus size={18} color={colors.textInverse} />} />
+        <Button label="New Invoice" onPress={() => router.push('/(app)/sales/new?invoice=1' as any)} leftIcon={<Plus size={18} color={colors.textInverse} />} />
       </View>
 
       <View style={styles.searchRow}>

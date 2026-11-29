@@ -37,14 +37,14 @@ class _SupplierPayableTotals:
 
 class PurchaseItemIn(BaseModel):
     product_id: uuid.UUID
-    quantity: int = Field(gt=0, le=2_000_000_000)
-    unit_cost_cents: int = Field(ge=0, le=2_000_000_000)
+    quantity: int = Field(gt=0, le=1_000_000_000_000_000)
+    unit_cost_cents: int = Field(ge=0, le=1_000_000_000_000_000)
 
 
 class PurchaseIn(BaseModel):
     supplier_id: uuid.UUID | None = None
     items: list[PurchaseItemIn] = Field(min_length=1, max_length=100)
-    amount_paid_cents: int = Field(default=0, ge=0, le=2_000_000_000)
+    amount_paid_cents: int = Field(default=0, ge=0, le=1_000_000_000_000_000)
     payment_method: PaymentMethod | None = None
     purchase_date: date | None = None
     note: str | None = Field(default=None, max_length=500)
@@ -146,7 +146,7 @@ class OpenPayableItem(BaseModel):
 
 class SupplierPaymentIn(BaseModel):
     supplier_id: uuid.UUID
-    amount_cents: int = Field(gt=0, le=2_000_000_000)
+    amount_cents: int = Field(gt=0, le=1_000_000_000_000_000)
     method: PaymentMethod
     purchase_id: uuid.UUID | None = None
     expense_id: uuid.UUID | None = None

@@ -1,6 +1,23 @@
 # BusinessIQ Development Status
 
-Last updated: 2026-11-07
+Last updated: 2026-11-28
+
+## Latest increment: SaaS launch build
+
+See CHANGELOG (2026-11-28) for the feature list and SETUP_GUIDE.md for configuration.
+
+Verified in this environment:
+- All migrations (head `1a5c7e9b3d42`) applied, downgraded one step and re-applied on PostgreSQL 16 with Supabase role/schema stand-ins.
+- 89 backend unit tests pass; the end-to-end API flow passes against that database (import with retries and updates, credit sale, customer payment, live dashboard figures checked by hand, alerts, all six assistant tools, a Claude tool-loop with a stubbed model, daily quota, tenant isolation, MFA aal2 enforcement).
+- Import throughput on local PostgreSQL: ~3,700 products/second including opening-stock bookkeeping; product search ~40 ms and barcode lookup ~15 ms with 20,000 products.
+- Expo typecheck and web export pass; sign-in, sign-up, dashboard, alerts, import, assistant and plan screens reviewed in Chrome at 1440 px and 390 px.
+
+Not verified here (needs your accounts): real Supabase Auth (email delivery, Google OAuth, SMS, TOTP enrolment), Anthropic API calls, Stripe checkout/webhooks, native iOS/Android builds, physical barcode scanners.
+
+Known limitations:
+- Native (iOS/Android) sessions are not persisted between app launches yet; the web app keeps the session. Add `@react-native-async-storage/async-storage` as Supabase's storage adapter before shipping native builds.
+- Stock adjustments (counts, damage, loss) change quantities but do not yet post inventory-value journal entries; purchases, sales and imported opening stock do.
+- Rate limits are per API instance; put a shared limiter (gateway/WAF) in front when running several instances.
 
 ## Latest increment: business settings and audit history
 

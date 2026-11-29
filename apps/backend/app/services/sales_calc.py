@@ -5,7 +5,7 @@ from decimal import Decimal
 from app.money import apply_bps, cents_to_decimal, round_to_currency_precision
 
 ZERO = Decimal("0")
-MAX_CENTS = 2_000_000_000  # database integer columns hold up to about 2.1 billion
+MAX_CENTS = 1_000_000_000_000_000  # BIGINT columns; 10^13 major units per amount
 
 
 class SaleError(ValueError):

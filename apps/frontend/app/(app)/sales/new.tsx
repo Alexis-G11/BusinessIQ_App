@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useBusiness } from '@/context/BusinessContext';
 import { useProducts, useContacts } from '@/hooks/useBusinessData';
 import { Button } from '@/components/ui/Button';
@@ -8,8 +8,9 @@ import { Input } from '@/components/ui/Input';
 import { LoadingState, ErrorState } from '@/components/ui/States';
 import { formatCurrency } from '@/lib/format';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
-import { moneyToCents, saleApi } from '@/lib/api';
-import { createIdempotencyKey } from '@/lib/backend';
+import { moneyToCents, productFromBackend, saleApi } from '@/lib/api';
+import { backendProductApi, createIdempotencyKey } from '@/lib/backend';
+import { QuickAddProductModal } from '@/components/products/ScanHelpers';
 import { Search, Plus, Minus, Trash2, ShoppingCart } from 'lucide-react-native';
 
 interface CartItem {
@@ -20,11 +21,13 @@ interface CartItem {
 }
 
 export default function NewSaleScreen() {
+  const { invoice } = useLocalSearchParams<{ invoice?: string }>();
   const router = useRouter();
   const { currentBusiness } = useBusiness();
   const { data: products, loading: productsLoading, error: productsError } = useProducts();
   const { data: customers, loading: customersLoading, error: customersError } = useContacts('customer');
   const [search, setSearch] = useState('');
+  const [quickAddCode, setQuickAddCode] = useState<string | null>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [customerId, setCustomerId] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card' | 'bank' | 'mobile_money'>('cash');
@@ -39,13 +42,28 @@ export default function NewSaleScreen() {
     error?: string;
   } | null>(null);
 
-  const filteredProducts = products.filter((p) =>
+  // Large catalogues: search on the server once the user types; small ones filter instantly.
+  const [remote, setRemote] = useState<{ q: string; items: typeof products } | null>(null);
+  useEffect(() => {
+    const q = search.trim();
+    if (!currentBusiness || q.length < 2) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      backendProductApi.search(currentBusiness.id, { q, limit: 40, activeOnly: true })
+        .then((rows) => { if (active) setRemote({ q, items: rows.map((r) => productFromBackend(r, currentBusiness.id)) }); })
+        .catch(() => undefined);
+    }, 250);
+    return () => { active = false; clearTimeout(timer); };
+  }, [search, currentBusiness]);
+
+  const localMatches = products.filter((p) =>
     p.is_active && (
       p.name.toLowerCase().includes(search.toLowerCase()) ||
       p.sku?.toLowerCase().includes(search.toLowerCase()) ||
       p.barcode?.includes(search)
     )
   );
+  const filteredProducts = search.trim().length >= 2 && remote?.q === search.trim() ? remote.items : localMatches;
 
   const addToCart = (productId: string, name: string, price: number) => {
     setCart((prev) => {
@@ -73,15 +91,23 @@ export default function NewSaleScreen() {
     setCart((prev) => prev.filter((item) => item.productId !== productId));
   };
 
-  const handleBarcodeSubmit = (rawValue: string) => {
+  const handleBarcodeSubmit = async (rawValue: string) => {
     const code = rawValue.trim();
-    if (!code) return;
-    const match = products.find((product) =>
+    if (!code || !currentBusiness) return;
+    let match = products.find((product) =>
       product.is_active && product.barcode?.trim().toLowerCase() === code.toLowerCase()
     );
     if (!match) {
-      setSearch(code);
-      setError(`No active product matches barcode ${code}. Check the code or select a search result.`);
+      try {
+        const found = productFromBackend(await backendProductApi.lookup(currentBusiness.id, code), currentBusiness.id);
+        if (found.is_active) match = found;
+      } catch { /* not found: fall through to the message below */ }
+    }
+    if (!match) {
+      // Unknown barcode: add it on the spot instead of stopping the sale.
+      setSearch('');
+      setError(null);
+      setQuickAddCode(code);
       return;
     }
     addToCart(match.id, match.name, Number(match.selling_price));
@@ -169,6 +195,14 @@ export default function NewSaleScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      {invoice === '1' && (
+        <View style={{ backgroundColor: colors.mint, borderRadius: 8, padding: spacing.md, marginBottom: spacing.md }}>
+          <Text style={{ fontSize: fontSizes.sm, color: colors.text, lineHeight: 20 }}>
+            <Text style={{ fontWeight: fontWeights.semibold }}>New invoice: </Text>
+            add the products, choose the customer, and enter 0 as the amount paid now (or what they paid). The sale goes into your books and the amount owed appears in Receivables and Invoices, due in 30 days.
+          </Text>
+        </View>
+      )}
       <View style={styles.header}>
         <Text style={styles.pageTitle}>New Sale</Text>
         <Text style={styles.pageSubtitle}>Select products and complete the transaction</Text>
@@ -187,7 +221,7 @@ export default function NewSaleScreen() {
               placeholder="Search products or scan a barcode..."
               value={search}
               onChangeText={setSearch}
-              onSubmitEditing={(event) => handleBarcodeSubmit(event.nativeEvent.text)}
+              onSubmitEditing={(event) => void handleBarcodeSubmit(event.nativeEvent.text)}
               returnKeyType="done"
               blurOnSubmit={false}
               placeholderTextColor={colors.textSecondary}
@@ -312,6 +346,18 @@ export default function NewSaleScreen() {
           )}
         </View>
       </View>
+      {currentBusiness && quickAddCode && (
+        <QuickAddProductModal
+          visible
+          barcode={quickAddCode}
+          business={currentBusiness}
+          onClose={() => setQuickAddCode(null)}
+          onCreated={(p) => {
+            addToCart(p.id, p.name, Number(p.selling_price));
+            setQuickAddCode(null);
+          }}
+        />
+      )}
     </ScrollView>
   );
 }
@@ -358,12 +404,12 @@ const styles = StyleSheet.create({
   customerSelect: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md } as any,
   noCustomers: { fontSize: fontSizes.sm, color: colors.textSecondary } as any,
   customerChip: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface } as any,
-  customerChipSelected: { borderColor: colors.blue, backgroundColor: '#E0EAFB' } as any,
+  customerChipSelected: { borderColor: colors.blue, backgroundColor: colors.mint } as any,
   customerChipText: { fontSize: fontSizes.sm, color: colors.text } as any,
   customerChipTextSelected: { color: colors.blue, fontWeight: fontWeights.semibold } as any,
   paymentRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md } as any,
   paymentChip: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface } as any,
-  paymentChipSelected: { borderColor: colors.blue, backgroundColor: '#E0EAFB' } as any,
+  paymentChipSelected: { borderColor: colors.blue, backgroundColor: colors.mint } as any,
   paymentChipText: { fontSize: fontSizes.sm, color: colors.text, textTransform: 'capitalize' } as any,
   paymentChipTextSelected: { color: colors.blue, fontWeight: fontWeights.semibold } as any,
 });

@@ -1,7 +1,7 @@
 """Pure expense validation and ledger calculations."""
 from dataclasses import dataclass
 
-MAX_CENTS = 2_000_000_000
+MAX_CENTS = 1_000_000_000_000_000  # BIGINT columns; 10^13 major units per amount
 
 
 class ExpenseError(ValueError):

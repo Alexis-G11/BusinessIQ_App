@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models.accounting import Account, JournalEntry, JournalLine
 from app.permissions import OrgContext, require_permission
+from app.services.accounting.cash_flow import CASH_CODES, EntryLine, build_cash_flow
 from app.services.accounting.financial_reports import (
     IncomeStatementAccount,
     build_balance_sheet,
@@ -210,4 +211,106 @@ async def balance_sheet(
         liabilities_and_equity=statement.liabilities_and_equity,
         difference=statement.difference,
         is_balanced=statement.is_balanced,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Cash-flow statement (direct method, reconciled to the cash accounts)
+# ---------------------------------------------------------------------------
+
+
+class CashFlowLineOut(BaseModel):
+    label: str
+    amount: Decimal
+
+
+class CashFlowSectionOut(BaseModel):
+    key: str
+    label: str
+    total: Decimal
+    lines: list[CashFlowLineOut]
+
+
+class CashFlowOut(BaseModel):
+    organization_id: uuid.UUID
+    period_start: date
+    period_end: date
+    currency: str
+    method: str
+    opening_cash: Decimal
+    net_change: Decimal
+    closing_cash: Decimal
+    closing_cash_in_books: Decimal
+    is_reconciled: bool
+    sections: list[CashFlowSectionOut]
+
+
+async def _cash_balance(db: AsyncSession, org_id: uuid.UUID, through: date) -> Decimal:
+    value = await db.scalar(
+        select(func.coalesce(func.sum(JournalLine.debit), 0) - func.coalesce(func.sum(JournalLine.credit), 0))
+        .select_from(JournalLine)
+        .join(JournalEntry, JournalEntry.id == JournalLine.journal_entry_id)
+        .join(Account, Account.id == JournalLine.account_id)
+        .where(
+            JournalEntry.organization_id == org_id,
+            Account.organization_id == org_id,
+            JournalEntry.status == "posted",
+            JournalEntry.entry_date <= through,
+            Account.account_code.in_(sorted(CASH_CODES)),
+        )
+    )
+    return Decimal(value or 0)
+
+
+@router.get("/cash-flow", response_model=CashFlowOut)
+async def cash_flow(
+    from_date: date = Query(alias="from"),
+    to_date: date = Query(alias="to"),
+    ctx: OrgContext = Depends(require_permission("reports.view")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Where cash came from and went, for a period. Direct method from posted
+    entries; opening cash + net change is checked against the books' closing cash."""
+    if from_date > to_date:
+        raise HTTPException(status_code=422, detail="The report start date must not be after its end date")
+    # Every line of every posted entry in the period that touches Cash or Bank.
+    touching = (
+        select(JournalEntry.id)
+        .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
+        .join(Account, Account.id == JournalLine.account_id)
+        .where(
+            JournalEntry.organization_id == ctx.organization_id,
+            Account.organization_id == ctx.organization_id,
+            JournalEntry.status == "posted",
+            JournalEntry.entry_date >= from_date,
+            JournalEntry.entry_date <= to_date,
+            Account.account_code.in_(sorted(CASH_CODES)),
+        )
+        .distinct()
+    )
+    rows = (
+        await db.execute(
+            select(JournalLine.journal_entry_id, Account.account_code, Account.account_type, Account.name,
+                   func.coalesce(JournalLine.debit, 0), func.coalesce(JournalLine.credit, 0))
+            .join(Account, Account.id == JournalLine.account_id)
+            .where(JournalLine.journal_entry_id.in_(touching), Account.organization_id == ctx.organization_id)
+        )
+    ).all()
+    flow = build_cash_flow([EntryLine(e, code, kind, name, Decimal(d), Decimal(c)) for e, code, kind, name, d, c in rows])
+    opening = await _cash_balance(db, ctx.organization_id, date.fromordinal(from_date.toordinal() - 1))
+    closing_books = await _cash_balance(db, ctx.organization_id, to_date)
+    closing = opening + flow.net_change
+    sections_total = sum((s["total"] for s in flow.sections), Decimal(0))
+    return CashFlowOut(
+        organization_id=ctx.organization_id,
+        period_start=from_date,
+        period_end=to_date,
+        currency=ctx.currency,
+        method="direct",
+        opening_cash=opening,
+        net_change=flow.net_change,
+        closing_cash=closing,
+        closing_cash_in_books=closing_books,
+        is_reconciled=(closing == closing_books and sections_total == flow.net_change),
+        sections=[CashFlowSectionOut(**s) for s in flow.sections],
     )

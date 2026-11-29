@@ -1,5 +1,35 @@
 # BusinessIQ Changelog
 
+## 2026-11-29 — Working alongside any POS
+
+- **Upload sales** (`POST /api/v1/sales/import`, Sales → Upload sales): a till/POS sales report in any layout (Excel, CSV or pasted). Columns matched automatically (title rows skipped, TOTAL lines ignored), lines grouped into receipts, products matched by barcode → SKU → exact name, stock reduced, payments by method, one balanced journal entry per day. Each receipt is recorded once (`pos:` idempotency key), so re-uploading a report never double-counts. Receipts with an unknown product are skipped whole and listed. Weighed items are recorded at the amount charged; refunds are not imported yet.
+- **Daily totals** (`/api/v1/bookkeeping/daily-totals`, Sales → Daily totals): end-of-day figures by payment method; one per day per till; deleting posts an exact reversing entry.
+- **Stock count** (`/api/v1/bookkeeping/stock-count`): value counted at cost; cost of goods sold = book inventory − count, posted to the ledger. Warns when item-level sales would be counted twice.
+- **Scanning:** an unknown barcode at the point of sale opens a quick-add box and goes straight into the sale; scanning a product you already have on the barcode screen offers "receive a delivery" (recorded as a purchase).
+- **Money fields:** always two decimals with thousands separators and the currency code inside the field; amounts with cents are flagged for currencies without cents.
+- **Speed and reliability:** permission lookup in one query, concurrent read-only dashboard queries, statement caching on the session pooler, idle-only connection checks, client read cache; decimal commas read correctly; honest import results.
+
+## 2026-11-29 — Control-panel dashboard and data reliability
+
+- **Dashboard layout:** header with Last refreshed time and global filters (date range incl. this month / last month / year to date, category, show by day/week/month); four KPI cards (revenue, gross profit, net profit, cash and bank) with delta badges and sparklines; 60/40 trend + ranking zone (revenue vs costs with direct labels and a 14-day forecast band; top categories/products, click a category to filter); supporting zone with a product performance matrix (data bars, margin, stock and days of cover), expense breakdown and a business-health card. Fits a desktop screen without scrolling; 2×2 KPI grid on phones. Canvas `#F4F6F9`, hairline `#E2E8F0`, one brand colour for data, status colours for alerts only.
+- **Dashboard API:** `from`/`to`, `period`, `category_id`, `granularity`; `trend`, `sparklines`, `category_breakdown`, `data_quality`; product matrix fields; discount-allocated line revenue so category and product figures add up exactly to ledger revenue (largest-remainder rounding); 20 s statement timeout; ranges capped at two years.
+- **Reliability:** forecast input is cleaned (non-finite/negative values, one-off spikes capped per weekday) without altering reported figures; insights flag products without cost prices and products priced below cost; import text is Unicode-normalised with invisible characters, extra spaces and Excel's leading apostrophe removed; barcodes lose spaces and dashes.
+- **Import template:** column guide on the import screen and downloadable Excel and CSV templates (`/templates/businessiq-products-template.xlsx`).
+- **Verified at scale:** 3,742-product supermarket imported in about 1 s; 7,534 sales over 60 days (p95 36 ms per sale); dashboard 210–410 ms; 16 accuracy checks against the income statement, balance sheet and raw SQL all pass to the cent.
+
+## 2026-11-28 — SaaS launch build
+
+- **Access:** `BILLING_ENABLED=false` gives every verified business full free access (early access). `REQUIRE_PHONE_VERIFICATION` can be switched off until SMS is configured. Configurable `TRIAL_DAYS`. Public `/api/v1/config`.
+- **Authentication:** Google OAuth with first-sign-in onboarding (`POST /auth/onboard`), passwordless email links, authenticator-app MFA with API-side aal2 enforcement (`users.mfa_enabled`, `POST /auth/mfa/sync`), 10-character password policy with common-password block, sign-out everywhere, password change. Per-IP rate limits on unauthenticated auth endpoints and security headers on every response.
+- **Product import:** `POST /products/import` (≤2,000 rows per batch, idempotent per batch, upsert by barcode then SKU, categories created on demand, opening stock posted as Inventory / Owner Capital). App importer streams CSV in 1 MB chunks, reads .xlsx, accepts pasted spreadsheet rows, auto-matches columns and reports problem rows. `GET /products/lookup` and `/products/count`; POS and product list search on the server.
+- **Live dashboard:** `GET /analytics/dashboard` built from posted journals and operational records (period comparison, cash/bank, receivables aging, top products, payment methods, expense breakdown, inventory). App refreshes on every write and polls every 30 s.
+- **Data science:** forecast with backtest-based selection among damped Holt + weekday pattern, same-weekday average and same-day-last-week; 80% ranges; MAD anomaly days; stock cover and suggested reorder quantities; plain-language insights. `GET /analytics/alerts` and a Stock alerts page with a top-bar count.
+- **AI assistant:** `POST /assistant/chat` uses Claude with six read-only, permission-checked tools scoped to the active business; per-user daily quota (`assistant_usage`).
+- **Billing:** Stripe checkout, customer portal and idempotent webhook (`stripe_events`), inactive until billing is enabled.
+- **Data model:** migration `1a5c7e9b3d42` widens money/quantity columns to BIGINT, adds unique SKU/barcode per business, trigram product search and dashboard indexes.
+- **Design:** green / white / black palette; new sign-in and sign-up with a live product preview and description.
+- **Verification:** all 21 migrations applied, downgraded and re-applied on PostgreSQL 16; 89 unit tests and an end-to-end API flow pass; Expo typecheck and web export pass; screens reviewed in Chrome at desktop and phone widths. CI now migrates a real PostgreSQL and runs the end-to-end flow.
+
 ## 2026-11-07 — Business settings and audit history
 
 - Added owner/admin settings read/update APIs and an Expo Business Profile page for business identity, contacts, timezone, tax identifier and fiscal-year start. Currency and country remain read-only until safe transaction conversion is designed.

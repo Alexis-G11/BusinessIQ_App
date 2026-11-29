@@ -25,7 +25,7 @@ function toneColors(tone: Tone): { bg: string; fg: string } {
     case 'warning': return { bg: colors.warningBg, fg: colors.warning };
     case 'danger': return { bg: colors.dangerBg, fg: colors.danger };
     case 'info': return { bg: colors.infoBg, fg: colors.info };
-    case 'blue': return { bg: '#E0EAFB', fg: colors.blue };
+    case 'blue': return { bg: colors.mint, fg: colors.blue };
     default: return { bg: colors.surfaceAlt, fg: colors.textSecondary };
   }
 }

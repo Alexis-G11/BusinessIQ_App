@@ -37,6 +37,7 @@ class Organization(Base):
 
     # Platform (SaaS) billing — the business owner pays BusinessIQ
     stripe_customer_id: Mapped[str] = mapped_column(String, nullable=True)
+    stripe_subscription_id: Mapped[str | None] = mapped_column(String, nullable=True)
     
     subscription_status: Mapped[str] = mapped_column(String, default="trialing")
     trial_started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

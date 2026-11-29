@@ -8,7 +8,9 @@ interface InputProps {
   onChangeText: (text: string) => void;
   placeholder?: string;
   secureTextEntry?: boolean;
-  keyboardType?: 'default' | 'email-address' | 'numeric' | 'phone-pad';
+  keyboardType?: 'default' | 'email-address' | 'numeric' | 'phone-pad' | 'decimal-pad' | 'number-pad';
+  onBlur?: () => void;
+  onFocus?: () => void;
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
   error?: string;
   hint?: string;
@@ -44,6 +46,8 @@ export function Input({
   onSubmitEditing,
   returnKeyType,
   blurOnSubmit,
+  onBlur,
+  onFocus,
 }: InputProps) {
   return (
     <View style={styles.container}>
@@ -70,6 +74,9 @@ export function Input({
           onSubmitEditing={(event) => onSubmitEditing?.(event.nativeEvent.text)}
           returnKeyType={returnKeyType}
           blurOnSubmit={blurOnSubmit}
+          onBlur={onBlur}
+          onFocus={onFocus}
+          accessibilityLabel={label}
         />
         {rightIcon && <View style={styles.rightIcon}>{rightIcon}</View>}
       </View>
@@ -109,6 +116,8 @@ const styles = StyleSheet.create({
   } as ViewStyle,
   input: {
     flex: 1,
+    minWidth: 0,        // web inputs have a built-in width; let them shrink so icons stay inside
+    width: '100%',
     fontSize: fontSizes.md,
     color: colors.text,
     paddingVertical: spacing.sm,
@@ -119,9 +128,11 @@ const styles = StyleSheet.create({
   } as TextStyle,
   leftIcon: {
     marginRight: spacing.sm,
+    flexShrink: 0,
   } as ViewStyle,
   rightIcon: {
     marginLeft: spacing.sm,
+    flexShrink: 0,
   } as ViewStyle,
   error: {
     fontSize: fontSizes.xs,

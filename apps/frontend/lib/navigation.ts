@@ -17,7 +17,7 @@ export const navSections: NavSection[] = [
     label: 'Overview',
     items: [
       { label: 'Today', href: '/(app)/today', icon: 'CalendarCheck' },
-      { label: 'Business Overview', href: '/(app)', icon: 'LayoutDashboard' },
+      { label: 'Dashboard', href: '/(app)', icon: 'LayoutDashboard' },
       { label: 'Business Health', href: '/(app)/health', icon: 'Activity' },
     ],
   },
@@ -25,8 +25,11 @@ export const navSections: NavSection[] = [
     label: 'Operations',
     items: [
       { label: 'Sales & POS', href: '/(app)/sales', icon: 'ShoppingCart' },
+      { label: 'Upload sales', href: '/(app)/sales/import', icon: 'FileUp' },
+      { label: 'Daily totals', href: '/(app)/sales/daily', icon: 'CalendarCheck' },
       { label: 'Products & Services', href: '/(app)/products', icon: 'Package' },
       { label: 'Inventory', href: '/(app)/inventory', icon: 'Boxes' },
+      { label: 'Stock alerts', href: '/(app)/alerts', icon: 'BellRing' },
       { label: 'Purchases', href: '/(app)/purchases', icon: 'Truck' },
       { label: 'Suppliers', href: '/(app)/suppliers', icon: 'Building2' },
       { label: 'Customers', href: '/(app)/customers', icon: 'Users' },
@@ -54,7 +57,7 @@ export const navSections: NavSection[] = [
     label: 'Workspace',
     items: [
       { label: 'Team', href: '/(app)/team', icon: 'UserCog' },
-      { label: 'Subscription', href: '/(app)/billing', icon: 'CreditCard' },
+      { label: 'Plan', href: '/(app)/billing', icon: 'BadgeCheck' },
       { label: 'Settings', href: '/(app)/settings', icon: 'Settings' },
       { label: 'Help', href: '/(app)/help', icon: 'HelpCircle' },
     ],

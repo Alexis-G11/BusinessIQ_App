@@ -5,7 +5,7 @@ permissions:
 
 on:
   push:
-    branches: [main, codex/businessiq-development]
+    branches: [main, codex/businessiq-development, saas-launch]
   pull_request:
     branches: [main]
 
@@ -21,9 +21,51 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements-dev.txt
+          cache-dependency-path: apps/backend/requirements-dev.txt
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m pytest tests
+        env:
+          DATABASE_URL: postgresql+asyncpg://unused:unused@localhost:5432/unused
+          DIRECT_URL: postgresql://unused:unused@localhost:5432/unused
+          SUPABASE_URL: https://ci-placeholder.supabase.co
+          SUPABASE_ANON_KEY: ci-placeholder
+          SUPABASE_SERVICE_ROLE_KEY: ci-placeholder
+
+  backend-database:
+    # Applies every migration to a real PostgreSQL and runs the end-to-end API flow
+    # (import, sales, payments, live dashboard, alerts, assistant tools, tenant isolation, MFA).
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: businessiq
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: apps/backend
+    env:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/businessiq
+      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/businessiq
+      SUPABASE_URL: https://ci-placeholder.supabase.co
+      SUPABASE_ANON_KEY: ci-placeholder
+      SUPABASE_SERVICE_ROLE_KEY: ci-placeholder
+      INTEGRATION_DATABASE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: apps/backend/requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - run: psql postgresql://postgres:postgres@localhost:5432/businessiq -f scripts/ci_supabase_stubs.sql
+      - run: alembic upgrade head
+      - run: alembic downgrade -1 && alembic upgrade head
+      - run: python -m pytest tests/integration -q
 
   expo-web:
     runs-on: ubuntu-latest

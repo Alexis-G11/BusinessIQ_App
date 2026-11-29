@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import String, ForeignKey, DateTime, Integer, Boolean, Text, UniqueConstraint
+from sqlalchemy import BigInteger, String, ForeignKey, DateTime, Integer, Boolean, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import UUID
 from app.database import Base
@@ -32,9 +32,9 @@ class Product(Base):
     sku: Mapped[str] = mapped_column(String, nullable=True)
     barcode: Mapped[str] = mapped_column(String, nullable=True)
     unit: Mapped[str] = mapped_column(String, nullable=True)
-    cost_price_cents: Mapped[int] = mapped_column(Integer, default=0)
-    selling_price_cents: Mapped[int] = mapped_column(Integer, nullable=False)
-    stock_quantity: Mapped[int] = mapped_column(Integer, default=0)
+    cost_price_cents: Mapped[int] = mapped_column(BigInteger, default=0)
+    selling_price_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    stock_quantity: Mapped[int] = mapped_column(BigInteger, default=0)
     reorder_level: Mapped[int] = mapped_column(Integer, default=5)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

@@ -1,6 +1,6 @@
 import uuid
 from datetime import date, datetime
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import UUID
 from app.database import Base
@@ -29,11 +29,11 @@ class Sale(Base):
     reference: Mapped[str] = mapped_column(String, nullable=True)  # receipt number, e.g. S-000001
     sale_date: Mapped[date] = mapped_column(Date, default=date.today)
     status: Mapped[str] = mapped_column(String, default="completed")  # completed|refunded|voided
-    subtotal_cents: Mapped[int] = mapped_column(Integer, default=0)
-    discount_cents: Mapped[int] = mapped_column(Integer, default=0)
-    tax_cents: Mapped[int] = mapped_column(Integer, default=0)
-    total_cents: Mapped[int] = mapped_column(Integer, nullable=False)
-    amount_paid_cents: Mapped[int] = mapped_column(Integer, default=0)
+    subtotal_cents: Mapped[int] = mapped_column(BigInteger, default=0)
+    discount_cents: Mapped[int] = mapped_column(BigInteger, default=0)
+    tax_cents: Mapped[int] = mapped_column(BigInteger, default=0)
+    total_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    amount_paid_cents: Mapped[int] = mapped_column(BigInteger, default=0)
     payment_status: Mapped[str] = mapped_column(String, default="paid")  # paid|partial|unpaid
     notes: Mapped[str] = mapped_column(Text, nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String, nullable=True)  # a retried request must not create a second sale
@@ -51,6 +51,6 @@ class SaleItem(Base):
     sale_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sales.id"))
     product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("products.id"))
     product_name: Mapped[str] = mapped_column(String, default="")  # name at time of sale, for receipts
-    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
-    unit_price_cents: Mapped[int] = mapped_column(Integer, nullable=False)  # selling price at time of sale
-    unit_cost_cents: Mapped[int] = mapped_column(Integer, nullable=False)   # cost price at time of sale
+    quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    unit_price_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)  # selling price at time of sale
+    unit_cost_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)   # cost price at time of sale

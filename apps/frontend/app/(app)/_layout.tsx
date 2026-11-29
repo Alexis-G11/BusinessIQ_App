@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, Platform } from 'react-native';
+import { View, StyleSheet, useWindowDimensions } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
-import { useAuth } from '@/context/AuthContext';
+import { nextRoute, useAuth } from '@/context/AuthContext';
 import { useBusiness } from '@/context/BusinessContext';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { TopBar } from '@/components/layout/TopBar';
@@ -9,16 +9,22 @@ import { LoadingState } from '@/components/ui/States';
 import { colors } from '@/theme';
 
 export default function AppLayout() {
-  const { session, loading: authLoading, authError } = useAuth();
+  const { session, loading: authLoading, authError, step } = useAuth();
   const { businesses, loading: bizLoading } = useBusiness();
   const router = useRouter();
   const segments = useSegments();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const { width } = useWindowDimensions();
+  const wide = width >= 960; // permanent sidebar only on large screens
   if (authLoading) return <LoadingState message="Loading BusinessIQ..." />;
   if (!session) {
     setTimeout(() => router.replace('/sign-in'), 0);
     return <LoadingState message="Redirecting..." />;
+  }
+  if (step !== 'ready') {
+    setTimeout(() => router.replace(nextRoute(step)), 0);
+    return <LoadingState message="Finishing sign-in..." />;
   }
   if (authError) {
     return <LoadingState message={`Could not load your account: ${authError}`} />;
@@ -31,22 +37,31 @@ export default function AppLayout() {
     }
   }
 
+  // First business: a focused, full-screen setup without the app's menus.
+  if (!bizLoading && businesses.length === 0) {
+    return (
+      <View style={{ flex: 1 }}>
+        <Stack screenOptions={{ headerShown: false }} />
+      </View>
+    );
+  }
+
   return (
     <View style={styles.container}>
-      {/* Desktop Sidebar (always visible on web) */}
-      {Platform.OS === 'web' && (
+      {/* Permanent sidebar on wide screens */}
+      {wide && (
         <View style={styles.sidebarContainer}>
           <Sidebar collapsed={sidebarCollapsed} onToggle={() => setSidebarCollapsed(!sidebarCollapsed)} />
         </View>
       )}
 
       {/* Mobile sidebar overlay */}
-      {Platform.OS !== 'web' && mobileSidebarOpen && (
+      {!wide && mobileSidebarOpen && (
         <View style={styles.mobileSidebarOverlay}>
-          <View style={styles.mobileSidebarBg} onTouchEnd={() => setMobileSidebarOpen(false)} />
           <View style={styles.sidebarContainer}>
-            <Sidebar collapsed={false} onToggle={() => setMobileSidebarOpen(false)} />
+            <Sidebar collapsed={false} onToggle={() => setMobileSidebarOpen(false)} onNavigate={() => setMobileSidebarOpen(false)} />
           </View>
+          <View style={styles.mobileSidebarBg} onTouchEnd={() => setMobileSidebarOpen(false)} {...({ onClick: () => setMobileSidebarOpen(false) } as object)} />
         </View>
       )}
 
@@ -80,6 +95,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 0,
     left: 0,
+    right: 0,
     bottom: 0,
     zIndex: 100,
     flexDirection: 'row',

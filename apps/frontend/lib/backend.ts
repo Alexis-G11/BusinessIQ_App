@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { emitDataChanged, onDataChanged } from '@/lib/events';
 import type { SubscriptionStatus } from '@/types';
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL?.replace(/\/+$/, '');
@@ -56,10 +57,26 @@ export interface SignUpPayload {
   phone_number: string;
   email: string;
   password: string;
-  business_name: string;
-  country: string;
-  currency: string;
-  timezone: string;
+}
+
+export interface AccountSetupState {
+  ready: boolean;
+  needs_onboarding: boolean;
+  phone_number: string | null;
+  phone_verification_required: boolean;
+  mfa_enabled: boolean;
+}
+
+export interface OnboardPayload {
+  full_name: string;
+  phone_number: string | null;
+}
+
+export interface PublicConfig {
+  billing_enabled: boolean;
+  require_phone_verification: boolean;
+  trial_days: number;
+  assistant_enabled: boolean;
 }
 
 export class BackendError extends Error {
@@ -69,14 +86,103 @@ export class BackendError extends Error {
   }
 }
 
+/*
+ * Read cache. Pages you just visited open instantly: a GET answered in the last
+ * FRESH_MS is reused, identical GETs in flight are shared, and any successful
+ * write (sale, payment, product…) clears everything so nothing stale is shown.
+ * Entries are per signed-in user and per business.
+ */
+const FRESH_MS = 15_000;
+const KEEP_MS = 10 * 60_000;
+type CacheEntry = { at: number; data: unknown };
+const readCache = new Map<string, CacheEntry>();
+const inFlight = new Map<string, Promise<unknown>>();
+let cacheUser: string | null = null;
+
+export function clearBackendCache() {
+  readCache.clear();
+  inFlight.clear();
+}
+
+// Writes made outside this client (e.g. directly through Supabase) announce
+// themselves on the event bus: drop cached reads then too.
+onDataChanged(() => clearBackendCache());
+
+function cacheKey(path: string, organizationId?: string) {
+  return `${cacheUser ?? '-'}|${organizationId ?? '-'}|${path}`;
+}
+
+/** Last answer for a GET (even if older than FRESH_MS), for showing something while refreshing. */
+export function peekBackendCache<T>(path: string, organizationId?: string): T | undefined {
+  const hit = readCache.get(cacheKey(path, organizationId));
+  return hit && Date.now() - hit.at < KEEP_MS ? (hit.data as T) : undefined;
+}
+
+function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (v) => { signal.removeEventListener('abort', onAbort); resolve(v); },
+      (e) => { signal.removeEventListener('abort', onAbort); reject(e); },
+    );
+  });
+}
+
 export async function backendRequest<T>(
   path: string,
   options: {
     method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+    signal?: AbortSignal;
     body?: unknown;
     organizationId?: string;
     idempotencyKey?: string;
+    /** Skip the read cache (pull-to-refresh, live polling). */
+    fresh?: boolean;
   } = {},
+): Promise<T> {
+  const method = options.method ?? 'GET';
+  const cacheable = method === 'GET' && !path.startsWith('/auth') && !path.startsWith('/billing');
+  if (cacheable) {
+    const { data: { session } } = await supabase.auth.getSession();
+    const user = session?.user?.id ?? null;
+    if (user !== cacheUser) {
+      clearBackendCache();
+      cacheUser = user;
+    }
+    const key = cacheKey(path, options.organizationId);
+    const hit = readCache.get(key);
+    if (!options.fresh && hit && Date.now() - hit.at < FRESH_MS) return hit.data as T;
+    let pending = options.fresh ? undefined : inFlight.get(key);
+    if (!pending) {
+      // The shared request is not tied to one caller's abort signal, so leaving a
+      // page doesn't throw away an answer the next page may need.
+      pending = sendRequest<T>(path, { ...options, signal: undefined }).then(
+        (data) => {
+          readCache.set(key, { at: Date.now(), data });
+          return data;
+        },
+      ).finally(() => {
+        if (inFlight.get(key) === pending) inFlight.delete(key);
+      });
+      inFlight.set(key, pending);
+    }
+    return abortable(pending as Promise<T>, options.signal);
+  }
+  return sendRequest<T>(path, options);
+}
+
+async function sendRequest<T>(
+  path: string,
+  options: {
+    method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+    signal?: AbortSignal;
+    body?: unknown;
+    organizationId?: string;
+    idempotencyKey?: string;
+  },
 ): Promise<T> {
   const { data: { session } } = await supabase.auth.getSession();
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -90,8 +196,10 @@ export async function backendRequest<T>(
       method: options.method ?? 'GET',
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: options.signal,
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') throw error;
     throw new BackendError('Cannot reach the BusinessIQ API. Check the API URL and that the backend is running.', 0);
   }
 
@@ -108,6 +216,12 @@ export async function backendRequest<T>(
       : `BusinessIQ API request failed (${response.status}).`;
     throw new BackendError(detail, response.status);
   }
+  // Any successful write (sale, payment, expense, stock…) refreshes live views.
+  if ((options.method ?? 'GET') !== 'GET') {
+    // Anything may have changed: never serve a cached page from before this write.
+    clearBackendCache();
+    if (!path.startsWith('/assistant') && !path.startsWith('/auth')) emitDataChanged('any');
+  }
   return result as T;
 }
 
@@ -123,8 +237,14 @@ export const backendAuthApi = {
   resendConfirmation(email: string): Promise<{ message: string }> {
     return backendRequest('/auth/resend-confirmation', { method: 'POST', body: { email } });
   },
-  completeSignup(): Promise<{ ready: boolean; phone_number: string | null }> {
+  completeSignup(): Promise<AccountSetupState> {
     return backendRequest('/auth/complete-signup', { method: 'POST' });
+  },
+  onboard(payload: OnboardPayload): Promise<AccountSetupState> {
+    return backendRequest('/auth/onboard', { method: 'POST', body: payload });
+  },
+  syncMfa(): Promise<AccountSetupState> {
+    return backendRequest('/auth/mfa/sync', { method: 'POST' });
   },
   completePhoneVerification(phone_number: string): Promise<{ ready: boolean }> {
     return backendRequest('/auth/phone-verification/complete', {
@@ -256,7 +376,24 @@ export const backendReportsApi = {
     const query = new URLSearchParams({ as_of: asOf });
     return backendRequest(`/reports/balance-sheet?${query.toString()}`, { organizationId });
   },
+  cashFlow(organizationId: string, fromDate: string, toDate: string): Promise<BackendCashFlow> {
+    const query = new URLSearchParams({ from: fromDate, to: toDate });
+    return backendRequest(`/reports/cash-flow?${query.toString()}`, { organizationId });
+  },
 };
+
+export interface BackendCashFlow {
+  period_start: string;
+  period_end: string;
+  currency: string;
+  method: string;
+  opening_cash: string;
+  net_change: string;
+  closing_cash: string;
+  closing_cash_in_books: string;
+  is_reconciled: boolean;
+  sections: { key: string; label: string; total: string; lines: { label: string; amount: string }[] }[];
+}
 
 export type AssignableBusinessRole = 'manager' | 'accountant' | 'employee' | 'inventory_staff' | 'analyst';
 
@@ -326,5 +463,353 @@ export const backendMembershipApi = {
       method: 'POST',
       body: { token },
     });
+  },
+};
+
+
+// ---------------------------------------------------------------------------
+// Public configuration (no sign-in needed)
+// ---------------------------------------------------------------------------
+
+let configPromise: Promise<PublicConfig> | null = null;
+export function getPublicConfig(): Promise<PublicConfig> {
+  if (!configPromise) {
+    configPromise = fetch(`${API_URL}/api/v1/config`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('config'))))
+      .catch(() => {
+        configPromise = null;
+        return { billing_enabled: false, require_phone_verification: true, trial_days: 14, assistant_enabled: false };
+      });
+  }
+  return configPromise;
+}
+
+// ---------------------------------------------------------------------------
+// Product import, lookup
+// ---------------------------------------------------------------------------
+
+export interface ImportRowPayload {
+  row_number: number;
+  name?: string | null;
+  sku?: string | null;
+  barcode?: string | null;
+  unit?: string | null;
+  category?: string | null;
+  description?: string | null;
+  cost_price?: string | null;
+  selling_price?: string | null;
+  reorder_level?: string | null;
+  opening_stock?: string | null;
+  active?: string | null;
+}
+
+export interface ImportBatchResult {
+  received: number;
+  created: number;
+  updated: number;
+  skipped: number;
+  errors: { row_number: number; message: string }[];
+  warnings: { row_number: number; message: string }[];
+  opening_stock_units: number;
+  opening_stock_value_cents: number;
+}
+
+export interface BackendProduct {
+  id: string;
+  name: string;
+  description: string | null;
+  sku: string | null;
+  barcode: string | null;
+  unit: string | null;
+  category_id: string | null;
+  supplier_id: string | null;
+  cost_price_cents: number;
+  selling_price_cents: number;
+  stock_quantity: number;
+  reorder_level: number;
+  is_active: boolean;
+  created_at: string;
+}
+
+export const backendProductApi = {
+  importBatch(
+    organizationId: string,
+    rows: ImportRowPayload[],
+    mode: 'create_or_update' | 'create_only',
+    idempotencyKey: string,
+  ): Promise<ImportBatchResult> {
+    return backendRequest('/products/import', {
+      method: 'POST', organizationId, idempotencyKey, body: { rows, mode },
+    });
+  },
+  lookup(organizationId: string, code: string): Promise<BackendProduct> {
+    return backendRequest(`/products/lookup?code=${encodeURIComponent(code)}`, { organizationId });
+  },
+  search(organizationId: string, opts: { q?: string; limit?: number; offset?: number; lowStock?: boolean; activeOnly?: boolean }): Promise<BackendProduct[]> {
+    const params = new URLSearchParams({
+      limit: String(opts.limit ?? 50),
+      offset: String(opts.offset ?? 0),
+      active_only: String(opts.activeOnly ?? false),
+    });
+    if (opts.q) params.set('q', opts.q);
+    if (opts.lowStock) params.set('low_stock', 'true');
+    return backendRequest(`/products?${params.toString()}`, { organizationId });
+  },
+  count(organizationId: string): Promise<{ count: number }> {
+    return backendRequest('/products/count?active_only=false', { organizationId });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Analytics (live dashboard, alerts)
+// ---------------------------------------------------------------------------
+
+export type InsightTone = 'positive' | 'neutral' | 'warning' | 'critical';
+
+export interface StockAlertItem {
+  product_id: string;
+  name: string;
+  sku: string | null;
+  barcode: string | null;
+  unit: string | null;
+  stock: number;
+  reorder_level: number;
+  units_sold_30d: number;
+  avg_daily_units: number;
+  days_of_cover: number | null;
+  suggested_reorder: number;
+  cost_price: number;
+  severity: 'out_of_stock' | 'low_stock' | 'stockout_risk';
+}
+
+export interface StockAlerts {
+  generated_at: string;
+  window_days: number;
+  out_of_stock_count: number;
+  low_stock_count: number;
+  stockout_risk_count: number;
+  items: StockAlertItem[];
+}
+
+export interface DashboardQuery {
+  days?: number;
+  period?: 'this_month' | 'last_month' | 'this_year';
+  from?: string;
+  to?: string;
+  categoryId?: string | null;
+  granularity?: 'auto' | 'day' | 'week' | 'month';
+}
+
+export interface DashboardData {
+  organization_id: string;
+  currency: string;
+  currency_exponent: number;
+  accounting_basis: string;
+  source: string;
+  period_days: number;
+  period_start: string;
+  period_end: string;
+  previous_period_start: string;
+  previous_period_end: string;
+  generated_at: string;
+  has_activity: boolean;
+  granularity: 'day' | 'week' | 'month';
+  category: { id: string; name: string } | null;
+  sparklines: { revenue: number[]; gross_profit: number[]; net_profit: number[]; cash_balance: number[] };
+  trend: { start: string; revenue: number; costs: number; profit: number; gross_profit: number; sales: number }[];
+  category_breakdown: { category_id: string | null; name: string; revenue: number; gross_profit: number; margin_pct: number | null; quantity: number }[];
+  data_quality: { products_missing_cost: number; products_priced_below_cost: number; revenue_share_without_cost_pct: number };
+  kpis: {
+    revenue: number; revenue_previous: number; revenue_change_pct: number | null;
+    cost_of_goods_sold: number; gross_profit: number; gross_profit_previous: number; gross_profit_change_pct: number | null; gross_margin_pct: number | null;
+    expenses: number; expenses_previous: number; expenses_change_pct: number | null;
+    net_profit: number; net_profit_previous: number; net_profit_change_pct: number | null; net_margin_pct: number | null;
+    cash_balance: number; cash_balance_start: number; cash_change_pct: number | null; cash_on_hand: number; bank_balance: number;
+    receivables: number; payables: number; inventory_value: number; inventory_retail_value: number;
+    sales_count: number; sales_count_previous: number; sales_count_change_pct: number | null;
+    units_sold: number; average_sale: number; customers_served: number; customers_total: number;
+    today_sales_count: number; today_revenue: number;
+  };
+  series: { date: string; revenue: number; costs: number; gross_profit: number; profit: number; cash_in: number; cash_out: number; cash_balance: number; sales: number }[];
+  expense_breakdown: { name: string; amount: number }[];
+  top_products: {
+    product_id: string; name: string; category: string; quantity: number; revenue: number; gross_profit: number;
+    margin_pct: number | null; stock: number; low_stock: boolean; days_of_cover: number | null;
+  }[];
+  payment_methods: { method: string; amount: number; count: number }[];
+  receivables_aging: { '0_30': number; '31_60': number; '61_90': number; over_90: number };
+  top_debtors: { customer_id: string; name: string; amount: number; oldest_sale: string | null }[];
+  inventory: {
+    active_products: number; out_of_stock: number; low_stock: number; stockout_risk: number; value: number;
+    alerts: StockAlertItem[];
+  };
+  forecast: null | {
+    label: 'forecast'; method: string; horizon_days: number; interval: string;
+    points: { date: string; value: number; low: number; high: number }[];
+    total: number; total_low: number; total_high: number;
+    backtest_mae: number | null; naive_mae: number | null; history_days: number;
+  };
+  forecast_note: string | null;
+  anomalies: { date: string; value: number; direction: 'high' | 'low' }[];
+  insights: { tone: InsightTone; title: string; detail: string }[];
+}
+
+function dashboardPath(query: DashboardQuery): string {
+  const params = new URLSearchParams();
+  if (query.period) {
+    params.set('period', query.period);
+  } else if (query.from && query.to) {
+    params.set('from', query.from);
+    params.set('to', query.to);
+  } else {
+    params.set('days', String(query.days ?? 30));
+  }
+  if (query.categoryId) params.set('category_id', query.categoryId);
+  params.set('granularity', query.granularity ?? 'auto');
+  return `/analytics/dashboard?${params.toString()}`;
+}
+
+export const backendAnalyticsApi = {
+  dashboard(organizationId: string, query: DashboardQuery, signal?: AbortSignal, fresh = false): Promise<DashboardData> {
+    return backendRequest(dashboardPath(query), { organizationId, signal, fresh });
+  },
+  cachedDashboard(organizationId: string, query: DashboardQuery): DashboardData | undefined {
+    return peekBackendCache<DashboardData>(dashboardPath(query), organizationId);
+  },
+  categories(organizationId: string): Promise<{ id: string; name: string; product_count: number }[]> {
+    return backendRequest('/categories', { organizationId });
+  },
+  alerts(organizationId: string, limit = 100, fresh = false): Promise<StockAlerts> {
+    return backendRequest(`/analytics/alerts?limit=${limit}`, { organizationId, fresh });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// AI assistant
+// ---------------------------------------------------------------------------
+
+export interface AssistantReply {
+  reply: string;
+  tools_used: { name: string; input: Record<string, unknown> }[];
+  messages_remaining_today: number;
+  model: string;
+}
+
+export const backendAssistantApi = {
+  status(organizationId: string): Promise<{ enabled: boolean; daily_limit: number; model: string }> {
+    return backendRequest('/assistant/status', { organizationId });
+  },
+  chat(organizationId: string, messages: { role: 'user' | 'assistant'; content: string }[]): Promise<AssistantReply> {
+    return backendRequest('/assistant/chat', { method: 'POST', organizationId, body: { messages } });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Billing
+// ---------------------------------------------------------------------------
+
+export interface BillingStatus {
+  billing_enabled: boolean;
+  free_access: boolean;
+  subscription_status: string;
+  trial_ends_at: string | null;
+  trial_days_remaining: number | null;
+  has_access: boolean;
+  phone_verification_required: boolean;
+  can_manage_billing: boolean;
+  has_stripe_customer: boolean;
+}
+
+export const backendBillingApi = {
+  status(organizationId: string): Promise<BillingStatus> {
+    return backendRequest('/billing/status', { organizationId });
+  },
+  checkout(organizationId: string): Promise<{ url: string }> {
+    return backendRequest('/billing/checkout-session', { method: 'POST', organizationId });
+  },
+  portal(organizationId: string): Promise<{ url: string }> {
+    return backendRequest('/billing/portal-session', { method: 'POST', organizationId });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Sales recorded in another system (POS export)
+// ---------------------------------------------------------------------------
+
+export interface SalesImportRowPayload {
+  row_number: number;
+  date?: string;
+  receipt?: string;
+  barcode?: string;
+  sku?: string;
+  product?: string;
+  quantity?: string;
+  unit_price?: string;
+  line_total?: string;
+  discount?: string;
+  payment_method?: string;
+}
+
+export interface SalesImportResult {
+  receipts_created: number;
+  receipts_already_imported: number;
+  lines_imported: number;
+  revenue_cents: number;
+  errors: { row_number: number; message: string }[];
+  warnings: { row_number: number; message: string }[];
+}
+
+export const backendSalesImportApi = {
+  importBatch(
+    organizationId: string,
+    rows: SalesImportRowPayload[],
+    dateOrder: 'dmy' | 'mdy',
+    defaultPaymentMethod: string,
+  ): Promise<SalesImportResult> {
+    return backendRequest('/sales/import', {
+      method: 'POST',
+      organizationId,
+      body: { rows, date_order: dateOrder, default_payment_method: defaultPaymentMethod },
+    });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Daily totals (from a till's end-of-day report) and stock counts
+// ---------------------------------------------------------------------------
+
+export type TotalsMethod = 'cash' | 'mobile_money' | 'card' | 'bank' | 'other';
+
+export interface DailyTotals {
+  id: string;
+  day: string;
+  till: string;
+  total_cents: number;
+  by_method: Partial<Record<TotalsMethod, number>>;
+  note: string | null;
+}
+
+export interface StockCountPreview {
+  as_of: string;
+  book_value_cents: number;
+  last_count: string | null;
+  item_level_sales_since_last_count: number;
+}
+
+export const backendBookkeepingApi = {
+  listDailyTotals(organizationId: string): Promise<DailyTotals[]> {
+    return backendRequest('/bookkeeping/daily-totals', { organizationId, fresh: true });
+  },
+  recordDailyTotals(organizationId: string, body: { day: string; till: string; amounts: { method: TotalsMethod; amount_cents: number }[]; note?: string }): Promise<DailyTotals> {
+    return backendRequest('/bookkeeping/daily-totals', { method: 'POST', organizationId, body });
+  },
+  deleteDailyTotals(organizationId: string, id: string): Promise<null> {
+    return backendRequest(`/bookkeeping/daily-totals/${id}`, { method: 'DELETE', organizationId });
+  },
+  stockCountPreview(organizationId: string, asOf?: string): Promise<StockCountPreview> {
+    return backendRequest(`/bookkeeping/stock-count${asOf ? `?as_of=${asOf}` : ''}`, { organizationId, fresh: true });
+  },
+  recordStockCount(organizationId: string, body: { as_of: string; counted_value_cents: number; note?: string }): Promise<{ book_value_cents: number; counted_value_cents: number; cost_of_goods_sold_cents: number }> {
+    return backendRequest('/bookkeeping/stock-count', { method: 'POST', organizationId, body });
   },
 };

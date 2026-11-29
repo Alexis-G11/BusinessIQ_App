@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user
+from app.config import settings
 from app.database import get_db
 from app.models.organization import Organization
 from app.models.audit import OrganizationAuditEvent
@@ -121,7 +122,7 @@ async def create_organization(
     db: AsyncSession = Depends(get_db),
 ):
     """Create a tenant, owner membership, trial decision and default ledger atomically."""
-    if not user.phone_verified:
+    if settings.require_phone_verification and not user.phone_verified:
         raise HTTPException(status_code=403, detail="Verify your phone before creating a business")
 
     owner_role = await db.scalar(select(Role).where(Role.name == "owner"))

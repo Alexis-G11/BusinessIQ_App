@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-nati
 import { useRouter } from 'expo-router';
 import { Card } from '@/components/ui/Card';
 import { colors, spacing, fontSizes, fontWeights, radius } from '@/theme';
-import { Package, ScanLine, ChevronRight } from 'lucide-react-native';
+import { Package, ScanLine, ChevronRight, FileSpreadsheet } from 'lucide-react-native';
 
 interface AddOption {
   id: string;
@@ -19,17 +19,24 @@ export default function AddProductChooserScreen() {
   const options: AddOption[] = [
     {
       id: 'simple',
-      title: 'Add Single Product',
+      title: 'Add one product',
       desc: 'Fill in product details one at a time — name, price, stock, and more.',
       icon: <Package size={28} color={colors.blue} strokeWidth={2} />,
       route: '/(app)/products/new',
     },
     {
       id: 'barcode',
-      title: 'Add via Barcode',
-      desc: 'Scan a product barcode with your camera or type the barcode number manually.',
+      title: 'Scan barcodes',
+      desc: 'Use a USB or Bluetooth barcode scanner, your camera, or type the number.',
       icon: <ScanLine size={28} color={colors.blue} strokeWidth={2} />,
       route: '/(app)/products/barcode',
+    },
+    {
+      id: 'import',
+      title: 'Import a whole list',
+      desc: 'Upload an Excel or CSV file, or paste rows from a spreadsheet. Works for thousands or millions of products.',
+      icon: <FileSpreadsheet size={28} color={colors.blue} strokeWidth={2} />,
+      route: '/(app)/products/import',
     },
   ];
 
@@ -70,7 +77,7 @@ const styles = StyleSheet.create({
   } as any,
   optionIconWrap: {
     width: 56, height: 56, borderRadius: radius.lg,
-    backgroundColor: '#E0EAFB', alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.mint, alignItems: 'center', justifyContent: 'center',
   } as any,
   optionBody: { flex: 1 } as any,
   optionTitle: { fontSize: fontSizes.lg, fontWeight: fontWeights.semibold, color: colors.text } as any,

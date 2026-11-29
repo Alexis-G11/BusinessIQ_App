@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { contactApi, expenseApi, inventoryApi, listTable, productApi, purchaseApi, saleApi } from '@/lib/api';
+import { contactApi, expenseApi, inventoryApi, invoiceApi, listTable, paymentApi, productApi, purchaseApi, saleApi } from '@/lib/api';
 import { useBusiness } from '@/context/BusinessContext';
 import type { Sale, Expense, Product, Contact, Invoice, Payment, Purchase } from '@/types';
 import type { InventorySummary } from '@/lib/api';
+import { useLiveDashboard } from '@/hooks/useLiveDashboard';
 
 function useBackendBusinessData<T>(load: (businessId: string) => Promise<T[]>) {
   const { currentBusiness } = useBusiness();
@@ -90,11 +91,11 @@ export function useContacts(type?: 'customer' | 'supplier') {
 }
 
 export function useInvoices() {
-  return useBusinessData<Invoice>('invoices', 'created_at', false, 100);
+  return useBackendBusinessData<Invoice>(invoiceApi.list);
 }
 
 export function usePayments() {
-  return useBusinessData<Payment>('payments', 'created_at', false, 100);
+  return useBackendBusinessData<Payment>(paymentApi.list);
 }
 
 export function usePurchases() {
@@ -151,113 +152,45 @@ export interface DashboardStats {
   expenseByCategory: { label: string; value: number; color: string }[];
 }
 
+const CATEGORY_COLORS = ['#0E7A3E', '#3B6FD4', '#5FA77E', '#2E4A3A', '#94C9A9', '#5B665E', '#B7791F', '#C2410C'];
+
+/**
+ * Summary figures for the overview pages, taken from the server dashboard
+ * (posted ledger entries) for the last 30 days, so every page agrees.
+ */
 export function useDashboardStats(): { stats: DashboardStats | null; loading: boolean; error: string | null } {
-  const { currentBusiness } = useBusiness();
-  const { data: sales, loading: salesLoading } = useSales();
-  const { data: expenses, loading: expensesLoading } = useExpenses();
-  const { data: products, loading: productsLoading } = useProducts();
-  const { data: invoices, loading: invoicesLoading } = useInvoices();
-  const { data: purchases, loading: purchasesLoading } = usePurchases();
-  const contacts = useContacts();
-
-  const loading = salesLoading || expensesLoading || productsLoading || invoicesLoading || purchasesLoading || contacts.loading;
-
-  if (loading || !currentBusiness) {
-    return { stats: null, loading, error: null };
-  }
-
-  const now = new Date();
-  const todayStr = now.toISOString().split('T')[0];
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
-
-  const completedSales = sales.filter((s) => s.status === 'completed');
-  const revenue = completedSales.reduce((sum, s) => sum + Number(s.total), 0);
-  const totalExpenses = expenses.reduce((sum, e) => sum + Number(e.amount), 0);
-
-  const todaySales = completedSales
-    .filter((s) => s.created_at.startsWith(todayStr))
-    .reduce((sum, s) => sum + Number(s.total), 0);
-  const todayExpenses = expenses
-    .filter((e) => e.expense_date === todayStr)
-    .reduce((sum, e) => sum + Number(e.amount), 0);
-
-  const monthSales = completedSales
-    .filter((s) => s.created_at >= monthStart)
-    .reduce((sum, s) => sum + Number(s.total), 0);
-  const monthExpenses = expenses
-    .filter((e) => new Date(e.expense_date).toISOString() >= monthStart)
-    .reduce((sum, e) => sum + Number(e.amount), 0);
-
-  const lowStockProducts = products.filter(
-    (p) => p.is_active && Number(p.stock_quantity) <= Number(p.reorder_threshold)
-  );
-
-  const customers = contacts.data.filter((c) => c.type === 'customer');
-
-  const receivables = invoices
-    .filter((i) => i.status !== 'paid' && i.status !== 'void')
-    .reduce((sum, i) => sum + (Number(i.total) - Number(i.paid_amount)), 0);
-
-  const payables = purchases
-    .filter((p) => p.status !== 'voided')
-    .reduce((sum, p) => sum + (Number(p.total) - Number(p.paid_amount)), 0);
-
-  const last7Days: { label: string; value: number }[] = [];
-  for (let i = 6; i >= 0; i--) {
-    const d = new Date(now);
-    d.setDate(d.getDate() - i);
-    const dayStr = d.toISOString().split('T')[0];
-    const dayRevenue = completedSales
-      .filter((s) => s.created_at.startsWith(dayStr))
-      .reduce((sum, s) => sum + Number(s.total), 0);
-    last7Days.push({
-      label: d.toLocaleDateString('en-US', { weekday: 'short' }),
-      value: dayRevenue,
-    });
-  }
-
-  const categoryColors: Record<string, string> = {
-    rent: '#2563EB',
-    utilities: '#3283CF',
-    salaries: '#16865B',
-    supplies: '#D99123',
-    marketing: '#7C5CFC',
-    transport: '#1B9E8E',
-    maintenance: '#D94B50',
-    other: '#687589',
-  };
-  const expenseMap: Record<string, number> = {};
-  expenses.forEach((e) => {
-    expenseMap[e.category] = (expenseMap[e.category] ?? 0) + Number(e.amount);
-  });
-  const expenseByCategory = Object.entries(expenseMap)
-    .map(([label, value]) => ({
-      label: label.charAt(0).toUpperCase() + label.slice(1),
-      value,
-      color: categoryColors[label] ?? '#687589',
-    }))
-    .sort((a, b) => b.value - a.value);
-
+  const { data, loading, error } = useLiveDashboard(30);
+  if (!data) return { stats: null, loading, error };
+  const k = data.kpis;
+  const last7 = data.series.slice(-7);
+  const todayCosts = data.series[data.series.length - 1]?.costs ?? 0;
   return {
     stats: {
-      revenue,
-      expenses: totalExpenses,
-      profit: revenue - totalExpenses,
-      salesCount: completedSales.length,
-      productsCount: products.length,
-      lowStockCount: lowStockProducts.length,
-      customersCount: customers.length,
-      receivables,
-      payables,
-      todaySales,
-      todayExpenses,
-      monthRevenue: monthSales,
-      monthExpenses,
-      topProducts: [],
-      salesByDay: last7Days,
-      expenseByCategory,
-    } as DashboardStats,
-    loading: false,
-    error: null,
+      revenue: k.revenue,
+      expenses: k.expenses,
+      profit: k.net_profit,
+      salesCount: k.sales_count,
+      productsCount: data.inventory.active_products,
+      lowStockCount: data.inventory.low_stock,
+      customersCount: k.customers_total,
+      receivables: k.receivables,
+      payables: k.payables,
+      todaySales: k.today_revenue,
+      todayExpenses: todayCosts,
+      monthRevenue: k.revenue,
+      monthExpenses: k.expenses,
+      topProducts: data.top_products.map((p) => ({ name: p.name, revenue: p.revenue, qty: p.quantity })),
+      salesByDay: last7.map((d) => ({
+        label: new Date(`${d.date}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short' }),
+        value: d.revenue,
+      })),
+      expenseByCategory: data.expense_breakdown.map((e, i) => ({
+        label: e.name.replace(/ Expense$/, ''),
+        value: e.amount,
+        color: CATEGORY_COLORS[i % CATEGORY_COLORS.length],
+      })),
+    },
+    loading,
+    error,
   };
 }

@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/Button';
 import { LoadingState, EmptyState, ErrorState } from '@/components/ui/States';
 import { formatCurrency, formatDate } from '@/lib/format';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
-import { Plus, Search, ShoppingCart } from 'lucide-react-native';
+import { FileUp, Plus, Search, ShoppingCart } from 'lucide-react-native';
 
 export default function SalesScreen() {
   const router = useRouter();
@@ -47,7 +47,10 @@ export default function SalesScreen() {
           <Text style={styles.pageTitle}>Sales & POS</Text>
           <Text style={styles.pageSubtitle}>{sales.length} sales · {formatCurrency(totalRevenue, currency, currencyExponent)} total</Text>
         </View>
-        <Button label="New Sale" onPress={() => router.push('/(app)/sales/new' as any)} leftIcon={<Plus size={18} color={colors.textInverse} />} />
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          <Button label="Upload sales" variant="outline" onPress={() => router.push('/(app)/sales/import' as any)} leftIcon={<FileUp size={18} color={colors.primary} />} />
+          <Button label="New Sale" onPress={() => router.push('/(app)/sales/new' as any)} leftIcon={<Plus size={18} color={colors.textInverse} />} />
+        </View>
       </View>
 
       <View style={styles.searchRow}>

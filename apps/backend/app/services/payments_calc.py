@@ -1,7 +1,7 @@
 """Pure payment maths: how one customer payment is split across the sales it settles."""
 import uuid
 
-MAX_CENTS = 2_000_000_000
+MAX_CENTS = 1_000_000_000_000_000  # BIGINT columns; 10^13 major units per amount
 
 
 class PaymentError(ValueError):

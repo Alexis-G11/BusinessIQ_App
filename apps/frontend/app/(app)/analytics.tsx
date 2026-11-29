@@ -57,7 +57,7 @@ export default function AnalyticsScreen() {
         </Card>
         <Card style={styles.metricCard}>
           <View style={styles.metricTop}>
-            <View style={[styles.metricIcon, { backgroundColor: '#E0EAFB' }]}><ShoppingCart size={18} color={colors.blue} /></View>
+            <View style={[styles.metricIcon, { backgroundColor: colors.mint }]}><ShoppingCart size={18} color={colors.blue} /></View>
             <Text style={styles.metricLabel}>Sales</Text>
           </View>
           <Text style={styles.metricValue}>{String(stats.salesCount)}</Text>

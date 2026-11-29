@@ -1,22 +1,65 @@
+import time
 import uuid
+from urllib.parse import urlparse
 
+from sqlalchemy import event, exc
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
 from app.config import settings
 
+# Supabase's *transaction* pooler (port 6543) hands each statement to whichever
+# server connection is free, so prepared statements must not be reused there.
+# The *session* pooler (port 5432) and direct connections keep one server
+# connection per client connection, so statement caching is safe and saves a
+# network round trip on every query, which matters a lot when the database is
+# in a far-away region.
+_port = urlparse(settings.database_url.replace("+asyncpg", "")).port
+TRANSACTION_POOLER = _port == 6543
+
+if TRANSACTION_POOLER:
+    _connect_args = {
+        "statement_cache_size": 0,
+        "prepared_statement_cache_size": 0,
+        "prepared_statement_name_func": lambda: f"__asyncpg_{uuid.uuid4()}__",
+    }
+else:
+    _connect_args = {"statement_cache_size": 200}
+
 engine = create_async_engine(
     settings.database_url,
-    pool_pre_ping=True,
-    # Supabase's pooler shares connections between clients, so we must not rely on
-    # named prepared statements living on "our" connection.
-    connect_args={
-        "statement_cache_size": 0,           # asyncpg's own statement cache
-        "prepared_statement_cache_size": 0,  # SQLAlchemy's cache for the asyncpg driver
-        "prepared_statement_name_func": lambda: f"__asyncpg_{uuid.uuid4()}__",  # unique names
-    },
+    # Liveness is checked only for connections that sat idle (see below), so busy
+    # connections don't pay an extra round trip on every request.
+    pool_pre_ping=False,
+    # Opening a connection costs ~25 round trips (TLS, auth, type lookup), so keep
+    # connections for a long time rather than reconnecting every few minutes.
+    pool_recycle=1800,
+    pool_size=10,
+    max_overflow=5,
+    pool_timeout=30,
+    connect_args=_connect_args,
 )
 AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
+
+IDLE_CHECK_SECONDS = 60
+
+
+@event.listens_for(engine.sync_engine.pool, "checkin")
+def _remember_checkin(dbapi_connection, connection_record):
+    connection_record.info["checked_in_at"] = time.monotonic()
+
+
+@event.listens_for(engine.sync_engine.pool, "checkout")
+def _check_idle_connection(dbapi_connection, connection_record, connection_proxy):
+    """A connection idle for a while may have been closed by the pooler or a
+    firewall: ping it, and if it's dead let the pool open a fresh one."""
+    idle_since = connection_record.info.get("checked_in_at")
+    if idle_since is None or time.monotonic() - idle_since < IDLE_CHECK_SECONDS:
+        return
+    try:
+        dbapi_connection.ping()
+    except Exception as error:
+        raise exc.DisconnectionError() from error
 
 
 class Base(DeclarativeBase):

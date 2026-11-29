@@ -24,7 +24,7 @@ PaymentMethod = Literal["cash", "bank", "card", "mobile_money", "other"]
 
 class CustomerPaymentIn(BaseModel):
     customer_id: uuid.UUID
-    amount_cents: int = Field(gt=0, le=2_000_000_000)
+    amount_cents: int = Field(gt=0, le=1_000_000_000_000_000)
     method: PaymentMethod
     sale_id: uuid.UUID | None = None  # pay one specific sale; leave out to settle the oldest first
     note: str | None = Field(default=None, max_length=500)

@@ -14,3 +14,4 @@ from app.models.purchases import Purchase, PurchaseItem
 from app.models.expenses import ExpenseCategory, Expense
 from app.models.payments import Payment, PaymentAllocation
 from app.models.accounting import Account, JournalEntry, JournalLine
+from app.models.billing import StripeEvent, AssistantUsage

@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { authApi } from '@/lib/api';
+import { passwordChecks } from '@/lib/locales';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
@@ -51,8 +52,8 @@ export default function ForgotPasswordScreen() {
       setError(`Enter the ${RECOVERY_CODE_LENGTH}-digit code from your email.`);
       return;
     }
-    if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
-      setError('Password must be at least 8 characters and contain at least one letter and one number.');
+    if (!passwordChecks(password).every((c) => c.ok)) {
+      setError('Use at least 10 characters with upper-case and lower-case letters and a number.');
       return;
     }
     if (password !== confirmPassword) {
@@ -114,9 +115,9 @@ export default function ForgotPasswordScreen() {
                   label="New password"
                   value={password}
                   onChangeText={setPassword}
-                  placeholder="Minimum 8 characters"
+                  placeholder="At least 10 characters"
                   secureTextEntry
-                  hint="Use at least 8 characters with at least one letter and one number."
+                  hint="At least 10 characters, with upper-case and lower-case letters and a number."
                 />
                 <Input
                   label="Confirm new password"

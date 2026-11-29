@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Pressable } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Pressable, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/context/AuthContext';
 import { useBusiness } from '@/context/BusinessContext';
 import { colors, spacing, fontSizes, fontWeights, radius } from '@/theme';
 import { formatCurrency } from '@/lib/format';
+import { getPublicConfig } from '@/lib/backend';
+import { useStockAlerts } from '@/hooks/useLiveDashboard';
 import { ChevronDown, Plus, Bell, HelpCircle, Menu, Building2, Check, LogOut, User } from 'lucide-react-native';
 
 interface TopBarProps {
@@ -18,6 +20,17 @@ export function TopBar({ onMobileMenu }: TopBarProps) {
   const [bizPickerOpen, setBizPickerOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const [billingEnabled, setBillingEnabled] = useState(false);
+  const { width } = useWindowDimensions();
+  const wide = width >= 960;
+  const narrow = width < 640;
+  const { data: alerts } = useStockAlerts(5);
+  // low_stock_count already includes products that are out of stock.
+  const alertCount = (alerts?.low_stock_count ?? 0) + (alerts?.stockout_risk_count ?? 0);
+
+  useEffect(() => {
+    getPublicConfig().then((c) => setBillingEnabled(c.billing_enabled)).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     const intervalId = setInterval(() => setNow(Date.now()), 60_000);
@@ -31,9 +44,11 @@ export function TopBar({ onMobileMenu }: TopBarProps) {
   return (
     <View style={styles.container}>
       <View style={styles.leftSection}>
-        <TouchableOpacity onPress={onMobileMenu} style={styles.mobileMenuBtn}>
-          <Menu size={22} color={colors.text} />
-        </TouchableOpacity>
+        {!wide && (
+          <TouchableOpacity onPress={onMobileMenu} style={styles.mobileMenuBtn} accessibilityRole="button" accessibilityLabel="Open menu">
+            <Menu size={22} color={colors.text} />
+          </TouchableOpacity>
+        )}
 
         {/* Business Selector */}
         <TouchableOpacity
@@ -47,19 +62,35 @@ export function TopBar({ onMobileMenu }: TopBarProps) {
           <ChevronDown size={16} color={colors.textSecondary} />
         </TouchableOpacity>
 
-        {trialDaysLeft !== null && trialDaysLeft > 0 && (
+        {narrow ? null : !billingEnabled ? (
+          <View style={styles.trialBadge}>
+            <Text style={styles.trialText}>Free early access</Text>
+          </View>
+        ) : trialDaysLeft !== null && trialDaysLeft > 0 && currentBusiness?.subscription_status === 'trialing' ? (
           <View style={styles.trialBadge}>
             <Text style={styles.trialText}>{trialDaysLeft}d trial left</Text>
           </View>
-        )}
+        ) : null}
       </View>
 
       <View style={styles.rightSection}>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => router.push('/(app)/help')}>
-          <HelpCircle size={20} color={colors.textSecondary} />
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => router.push('/(app)/billing' as any)}>
-          <Bell size={20} color={colors.textSecondary} />
+        {!narrow && (
+          <TouchableOpacity style={styles.iconBtn} onPress={() => router.push('/(app)/help')} accessibilityRole="button" accessibilityLabel="Help">
+            <HelpCircle size={20} color={colors.textSecondary} />
+          </TouchableOpacity>
+        )}
+        <TouchableOpacity
+          style={styles.iconBtn}
+          onPress={() => router.push('/(app)/alerts' as any)}
+          accessibilityRole="button"
+          accessibilityLabel={alertCount ? `${alertCount} stock alerts` : 'Stock alerts'}
+        >
+          <Bell size={20} color={alertCount ? colors.text : colors.textSecondary} />
+          {alertCount > 0 && (
+            <View style={styles.alertBadge}>
+              <Text style={styles.alertBadgeText}>{alertCount > 99 ? '99+' : alertCount}</Text>
+            </View>
+          )}
         </TouchableOpacity>
 
         {/* User Menu */}
@@ -154,6 +185,8 @@ export function TopBar({ onMobileMenu }: TopBarProps) {
 }
 
 const styles = StyleSheet.create({
+  alertBadge: { position: 'absolute', top: 2, right: 0, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: colors.danger, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderWidth: 2, borderColor: colors.surface } as any,
+  alertBadgeText: { color: colors.textInverse, fontSize: 10, fontWeight: fontWeights.bold } as any,
   container: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -189,6 +222,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     maxWidth: 280,
+    flexShrink: 1,
+    minWidth: 0,
   } as any,
   businessName: {
     fontSize: fontSizes.md,
@@ -270,7 +305,7 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   } as any,
   bizItemActive: {
-    backgroundColor: '#F0F5FF',
+    backgroundColor: colors.mint,
   } as any,
   bizItemInfo: {
     flex: 1,

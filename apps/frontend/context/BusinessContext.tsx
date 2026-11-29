@@ -20,11 +20,13 @@ const BusinessContext = createContext<BusinessContextValue | null>(null);
 const STORAGE_KEY = 'businessiq_current_business_id';
 
 export function BusinessProvider({ children }: { children: React.ReactNode }) {
-  const { session, profile } = useAuth();
+  const { session, profile, step } = useAuth();
   const [businesses, setBusinesses] = useState<Business[]>([]);
   const [memberships, setMemberships] = useState<Membership[]>([]);
   const [currentBusinessId, setCurrentBusinessId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  // Which signed-in user the list was loaded for; until it matches, we are still loading.
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const switchGuard = useRef(false);
 
@@ -35,6 +37,11 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
       setLoading(false);
       return;
     }
+    if (step !== 'ready') {
+      // Still finishing sign-in (2FA, onboarding, phone): not "no businesses".
+      setLoading(true);
+      return;
+    }
     setLoading(true);
     setError(null);
 
@@ -42,6 +49,7 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
       const { businesses: bizList, memberships: memList } = await businessApi.listForUser(session.user.id);
       setBusinesses(bizList);
       setMemberships(memList);
+      setLoadedFor(session.user.id);
 
       if (bizList.length === 0) {
         setCurrentBusinessId(null);
@@ -66,7 +74,7 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [session?.user, currentBusinessId]);
+  }, [session?.user, step, currentBusinessId]);
 
   useEffect(() => {
     fetchBusinesses();
@@ -113,7 +121,7 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
         memberships: currentMemberships,
         currentBusiness,
         currentRole,
-        loading,
+        loading: loading || Boolean(session?.user && step === 'ready' && loadedFor !== session.user.id && !error),
         error,
         switchBusiness,
         refreshBusinesses: fetchBusinesses,

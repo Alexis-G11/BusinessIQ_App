@@ -1,23 +1,71 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TextInput, RefreshControl } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useBusiness } from '@/context/BusinessContext';
-import { useProducts } from '@/hooks/useBusinessData';
+import { productFromBackend } from '@/lib/api';
+import { backendProductApi } from '@/lib/backend';
+import { onDataChanged } from '@/lib/events';
+import type { Product } from '@/types';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { LoadingState, EmptyState, ErrorState } from '@/components/ui/States';
 import { formatCurrency } from '@/lib/format';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
-import { Plus, Search, Package, AlertTriangle } from 'lucide-react-native';
+import { Plus, Search, Package, AlertTriangle, FileSpreadsheet } from 'lucide-react-native';
+
+const PAGE = 100;
 
 export default function ProductsScreen() {
   const router = useRouter();
   const { currentBusiness } = useBusiness();
   const currencyExponent = currentBusiness?.currency_exponent ?? 2;
-  const { data: products, loading, error, refetch } = useProducts();
+  const [products, setProducts] = useState<Product[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+
+  // Debounce typing so each keystroke doesn't hit the server.
+  useEffect(() => {
+    const t = setTimeout(() => setQuery(search.trim()), 250);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const load = useCallback(async (offset: number) => {
+    if (!currentBusiness) return;
+    const rows = await backendProductApi.search(currentBusiness.id, { q: query || undefined, limit: PAGE, offset });
+    const mapped = rows.map((r) => productFromBackend(r, currentBusiness.id));
+    setProducts((prev) => (offset === 0 ? mapped : [...prev, ...mapped]));
+    setHasMore(rows.length === PAGE);
+  }, [currentBusiness, query]);
+
+  const refetch = useCallback(async () => {
+    if (!currentBusiness) return;
+    setError(null);
+    try {
+      await Promise.all([
+        load(0),
+        backendProductApi.count(currentBusiness.id).then((c) => setTotal(c.count)).catch(() => undefined),
+      ]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load products.');
+    } finally {
+      setLoading(false);
+    }
+  }, [currentBusiness, load]);
+
+  useEffect(() => { void refetch(); }, [refetch]);
+  useEffect(() => onDataChanged(() => { void refetch(); }), [refetch]);
+
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try { await load(products.length); } catch { /* keep what we have */ } finally { setLoadingMore(false); }
+  };
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -25,11 +73,7 @@ export default function ProductsScreen() {
     setRefreshing(false);
   }, [refetch]);
 
-  const filtered = products.filter((p) =>
-    p.name.toLowerCase().includes(search.toLowerCase()) ||
-    p.sku?.toLowerCase().includes(search.toLowerCase()) ||
-    p.barcode?.includes(search)
-  );
+  const filtered = products;
 
   if (loading) return <LoadingState message="Loading products..." />;
   if (error) return <ErrorState message={error} onRetry={refetch} />;
@@ -43,9 +87,12 @@ export default function ProductsScreen() {
       <View style={styles.header}>
         <View>
           <Text style={styles.pageTitle}>Products & Services</Text>
-          <Text style={styles.pageSubtitle}>{products.length} items</Text>
+          <Text style={styles.pageSubtitle}>{total === null ? `${products.length} shown` : `${total.toLocaleString()} products`}</Text>
         </View>
-        <Button label="Add Product" onPress={() => router.push('/(app)/products/add' as any)} leftIcon={<Plus size={18} color={colors.textInverse} />} />
+        <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+          <Button label="Import" variant="outline" onPress={() => router.push('/(app)/products/import' as any)} leftIcon={<FileSpreadsheet size={18} color={colors.primary} />} />
+          <Button label="Add product" onPress={() => router.push('/(app)/products/add' as any)} leftIcon={<Plus size={18} color={colors.textInverse} />} />
+        </View>
       </View>
 
       <View style={styles.searchRow}>
@@ -65,7 +112,7 @@ export default function ProductsScreen() {
         <Card>
           <EmptyState
             title={search ? "No matching products" : "No products yet"}
-            message={search ? "Try a different search term." : "Add your first product to start tracking inventory and sales."}
+            message={search ? "Try a different search term." : "Import your product list from Excel or CSV, scan barcodes, or add products one by one."}
             icon={<Package size={28} color={colors.textSecondary} />}
           />
         </Card>
@@ -108,6 +155,9 @@ export default function ProductsScreen() {
               </View>
             );
           })}
+          {hasMore && (
+            <Button label="Show more products" variant="ghost" loading={loadingMore} onPress={() => void loadMore()} style={{ marginTop: spacing.md }} />
+          )}
         </Card>
       )}
     </ScrollView>

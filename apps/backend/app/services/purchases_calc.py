@@ -2,7 +2,7 @@
 import random
 import uuid
 
-MAX_CENTS = 2_000_000_000
+MAX_CENTS = 1_000_000_000_000_000  # BIGINT columns; 10^13 major units per amount
 MAX_QUANTITY = 2_000_000_000
 
 

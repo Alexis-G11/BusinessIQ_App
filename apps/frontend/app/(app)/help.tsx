@@ -124,7 +124,7 @@ const styles = StyleSheet.create({
   contactBadge: { fontSize: fontSizes.xs, color: colors.textSecondary } as any,
   sectionTitle: { fontSize: fontSizes.sm, fontWeight: fontWeights.semibold, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: spacing.sm } as any,
   catHeader: { flexDirection: 'row', gap: spacing.md, alignItems: 'center', marginBottom: spacing.md } as any,
-  catIcon: { width: 40, height: 40, borderRadius: 8, backgroundColor: '#E0EAFB', alignItems: 'center', justifyContent: 'center' } as any,
+  catIcon: { width: 40, height: 40, borderRadius: 8, backgroundColor: colors.mint, alignItems: 'center', justifyContent: 'center' } as any,
   catInfo: { flex: 1 } as any,
   catTitle: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.text } as any,
   catDesc: { fontSize: fontSizes.sm, color: colors.textSecondary, marginTop: 2 } as any,

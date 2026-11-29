@@ -1,284 +1,151 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from 'react-native';
-import { useRouter } from 'expo-router';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
+import { CheckCircle2, Gift } from 'lucide-react-native';
 import { useBusiness } from '@/context/BusinessContext';
-import { subscriptionApi } from '@/lib/api';
+import { backendBillingApi, type BillingStatus } from '@/lib/backend';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
-import { colors, spacing, fontSizes, fontWeights, radius } from '@/theme';
-import { CreditCard, Check, Clock, Lock, Sparkles, AlertTriangle } from 'lucide-react-native';
+import { ErrorState, LoadingState } from '@/components/ui/States';
+import { colors, fontSizes, fontWeights, spacing } from '@/theme';
 
-interface SubStatus {
-  plan: string | null;
-  status: string;
-  trial_ends_at: string | null;
-  daysRemaining: number;
-  isTrialActive: boolean;
-  hasAccess: boolean;
+const INCLUDED = [
+  'Unlimited sales, expenses, purchases and payments',
+  'Live dashboard, profit and loss and balance sheet',
+  'Product import from Excel, CSV, paste and barcode scanners',
+  'Low-stock alerts and sales forecasts',
+  'AI assistant that answers from your own records',
+  'Team members with roles, audit history and two-step sign-in',
+];
+
+const STATUS_TEXT: Record<string, string> = {
+  active: 'Your subscription is active.',
+  trialing: 'You are on the free trial.',
+  past_due: 'Your last payment failed. Update your card to keep access.',
+  canceled: 'Your subscription has ended.',
+  pending_payment: 'Waiting for your first payment to complete.',
+  pending_verification: 'Verify your phone number to start your trial.',
+};
+
+function go(url: string) {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') window.location.assign(url);
+  else void Linking.openURL(url);
 }
 
 export default function BillingScreen() {
-  const router = useRouter();
   const { currentBusiness } = useBusiness();
-  const [status, setStatus] = useState<SubStatus | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [paying, setPaying] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const params = useLocalSearchParams<{ checkout?: string }>();
+  const [status, setStatus] = useState<BillingStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<'checkout' | 'portal' | null>(null);
 
-  const fetchStatus = useCallback(async (): Promise<SubStatus | null> => {
-    if (!currentBusiness) return null;
-    return subscriptionApi.getStatus(currentBusiness.id);
-  }, [currentBusiness]);
-
-  useEffect(() => {
-    let active = true;
-    void fetchStatus()
-      .then((result) => {
-        if (active && result) {
-          setStatus(result);
-          setLoadError(null);
-        }
-      })
-      .catch((error: unknown) => {
-        if (active) {
-          setLoadError(error instanceof Error ? error.message : 'Could not load subscription status.');
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => { active = false; };
-  }, [fetchStatus]);
-
-  const handlePay = async () => {
+  const load = useCallback(async () => {
     if (!currentBusiness) return;
-    setPaying(true);
     try {
-      await subscriptionApi.pay(currentBusiness.id);
-      const result = await fetchStatus();
-      if (result) {
-        setStatus(result);
-        setLoadError(null);
-      }
-    } catch (error) {
-      Alert.alert('Billing unavailable', error instanceof Error ? error.message : 'Online billing is not available yet.');
-      setLoadError(error instanceof Error ? error.message : 'Could not load subscription status.');
-    } finally {
-      setPaying(false);
+      setStatus(await backendBillingApi.status(currentBusiness.id));
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load your plan.');
+    }
+  }, [currentBusiness]);
+  useEffect(() => { void load(); }, [load]);
+
+  const open = async (kind: 'checkout' | 'portal') => {
+    if (!currentBusiness) return;
+    setBusy(kind);
+    setError(null);
+    try {
+      const { url } = kind === 'checkout'
+        ? await backendBillingApi.checkout(currentBusiness.id)
+        : await backendBillingApi.portal(currentBusiness.id);
+      go(url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not open billing. Try again.');
+      setBusy(null);
     }
   };
 
-  if (loading || !status) {
-    return <View style={styles.center}><Text style={styles.muted}>{loadError ?? 'Loading...'}</Text></View>;
-  }
-
-  const trialActive = status.isTrialActive;
-  const expired = !status.hasAccess;
+  if (!status && error) return <ErrorState message={error} onRetry={load} />;
+  if (!status) return <LoadingState message="Loading your plan..." />;
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <View style={styles.header}>
-        <Text style={styles.pageTitle}>Free Testing Access</Text>
-        <Text style={styles.pageSubtitle}>No subscription or payment is required during testing.</Text>
-      </View>
+    <ScrollView style={styles.page} contentContainerStyle={styles.content}>
+      <Text style={styles.title}>Plan</Text>
 
-      {/* Status banner */}
-      {trialActive && (
-        <View style={styles.trialBanner}>
-          <Clock size={24} color={colors.blue} />
-          <View style={styles.bannerText}>
-            <Text style={styles.bannerTitle}>Free Trial Active</Text>
-            <Text style={styles.bannerSub}>
-              {status.daysRemaining} day{status.daysRemaining !== 1 ? 's' : ''} remaining
-            </Text>
-          </View>
-          <Badge label="Trial" tone="blue" />
+      {params.checkout === 'success' && (
+        <View style={[styles.banner, { backgroundColor: colors.mint }]}>
+          <Text style={[styles.bannerText, { color: colors.primaryDark }]}>Payment received. Your subscription will show as active within a minute.</Text>
+        </View>
+      )}
+      {error && (
+        <View style={[styles.banner, { backgroundColor: colors.dangerBg }]}>
+          <Text style={[styles.bannerText, { color: colors.danger }]}>{error}</Text>
         </View>
       )}
 
-      {expired && (
-        <View style={styles.expiredBanner}>
-          <AlertTriangle size={24} color={colors.danger} />
-          <View style={styles.bannerText}>
-            <Text style={styles.bannerTitleDanger}>Trial Expired</Text>
-            <Text style={styles.bannerSubDanger}>
-              Subscribe now to restore full access to all features
-            </Text>
+      {status.free_access ? (
+        <Card>
+          <View style={styles.headRow}>
+            <Gift size={22} color={colors.primary} />
+            <Text style={styles.planName}>Free early access</Text>
           </View>
-        </View>
-      )}
-
-      {!trialActive && !expired && (
-        <View style={styles.activeBanner}>
-          <Check size={24} color={colors.success} />
-          <View style={styles.bannerText}>
-            <Text style={styles.bannerTitle}>Free Access Enabled</Text>
-            <Text style={styles.bannerSub}>All features are available during testing.</Text>
-          </View>
-          <Badge label="Free" tone="success" />
-        </View>
-      )}
-
-      {/* Plan card */}
-      <Card style={styles.planCard}>
-        <View style={styles.planHeader}>
-          <View style={styles.planIconWrap}>
-            <Sparkles size={28} color={colors.blue} />
-          </View>
-          <View style={styles.planHeaderText}>
-            <Text style={styles.planName}>BusinessIQ Testing</Text>
-            <Text style={styles.planDesc}>Full access to all BusinessIQ features</Text>
-          </View>
-        </View>
-
-        <View style={styles.priceRow}>
-          <Text style={styles.priceAmount}>$0</Text>
-          <Text style={styles.pricePer}>during testing</Text>
-        </View>
-
-        <View style={styles.features}>
-          {[
-            'Unlimited products, sales & invoices',
-            'AI business assistant',
-            'Advanced analytics & reports',
-            'Inventory management with barcode scanning',
-            'Team collaboration (up to 50 members)',
-            'Priority email support',
-          ].map((feature, i) => (
-            <View key={i} style={styles.featureRow}>
-              <View style={styles.checkIcon}>
-                <Check size={14} color={colors.success} />
-              </View>
-              <Text style={styles.featureText}>{feature}</Text>
-            </View>
-          ))}
-        </View>
-      </Card>
-
-      {/* CTA */}
-      {expired ? (
-        <Card style={styles.paywallCard}>
-          <Lock size={32} color={colors.danger} />
-          <Text style={styles.paywallTitle}>Access Locked</Text>
-          <Text style={styles.paywallText}>
-            Your free trial has ended. Subscribe for $20/month to continue using all BusinessIQ features. You won&apos;t be able to create sales, add products, or access reports until you subscribe.
+          <Text style={styles.body}>
+            Every feature is free while BusinessIQ is in early access. You don’t need a card. We’ll give you plenty of notice before paid plans start, and your data stays yours either way.
           </Text>
-          <Button label="Subscribe Now — $20/month" onPress={handlePay} loading={paying} fullWidth size="lg" leftIcon={<CreditCard size={20} color={colors.textInverse} />} />
-          <TouchableOpacity onPress={() => router.back()} style={styles.laterBtn}>
-            <Text style={styles.laterText}>Maybe later</Text>
-          </TouchableOpacity>
-        </Card>
-      ) : trialActive ? (
-        <Card style={styles.subscribeCard}>
-          <Text style={styles.subscribeTitle}>Ready to subscribe?</Text>
-          <Text style={styles.subscribeText}>
-            Don&apos;t wait until your trial ends — subscribe now to keep your business running smoothly.
-          </Text>
-          <Button label="Subscribe Now — $20/month" onPress={handlePay} loading={paying} fullWidth size="lg" leftIcon={<CreditCard size={20} color={colors.textInverse} />} />
         </Card>
       ) : (
-        <Card style={styles.activeCard}>
-          <View style={styles.activeRow}>
-            <Check size={20} color={colors.success} />
-            <Text style={styles.activeText}>No payment is due. BusinessIQ features remain available while testing.</Text>
-          </View>
+        <Card>
+          <Text style={styles.planName}>BusinessIQ</Text>
+          <Text style={styles.body}>{STATUS_TEXT[status.subscription_status] ?? `Status: ${status.subscription_status}`}</Text>
+          {status.subscription_status === 'trialing' && status.trial_days_remaining !== null && (
+            <Text style={styles.trial}>
+              {status.trial_days_remaining > 0
+                ? `${status.trial_days_remaining} ${status.trial_days_remaining === 1 ? 'day' : 'days'} left in your trial`
+                : 'Your trial has ended'}
+            </Text>
+          )}
+          {status.can_manage_billing ? (
+            <View style={styles.actions}>
+              {status.subscription_status !== 'active' && (
+                <Button label="Subscribe" size="lg" loading={busy === 'checkout'} onPress={() => void open('checkout')} />
+              )}
+              {status.has_stripe_customer && (
+                <Button label="Manage payment and invoices" variant="outline" size="lg" loading={busy === 'portal'} onPress={() => void open('portal')} />
+              )}
+            </View>
+          ) : (
+            <Text style={styles.note}>Only the business owner can change the plan.</Text>
+          )}
+          <Text style={styles.note}>Payments are handled securely by Stripe. BusinessIQ never sees your card number.</Text>
         </Card>
       )}
 
-      {/* Billing history placeholder */}
-      <View style={styles.historySection}>
-        <Text style={styles.sectionTitle}>Billing History</Text>
-        <Card padding="md">
-          {expired ? (
-            <Text style={styles.historyEmpty}>No payments yet — subscribe to get started.</Text>
-          ) : (
-            <View style={styles.historyRow}>
-              <View style={styles.historyLeft}>
-                <CreditCard size={18} color={colors.textSecondary} />
-                <View>
-                  <Text style={styles.historyLabel}>No payments required</Text>
-                  <Text style={styles.historyDate}>Free testing access</Text>
-                </View>
-              </View>
-              <Text style={styles.historyAmount}>$0.00</Text>
-            </View>
-          )}
-        </Card>
-      </View>
+      <Card>
+        <Text style={styles.cardTitle}>Everything included</Text>
+        {INCLUDED.map((item) => (
+          <View key={item} style={styles.item}>
+            <CheckCircle2 size={16} color={colors.primary} />
+            <Text style={styles.itemText}>{item}</Text>
+          </View>
+        ))}
+      </Card>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background } as any,
-  content: { padding: spacing.xl, gap: spacing.lg, maxWidth: 640, alignSelf: 'center' as any } as any,
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center' } as any,
-  muted: { color: colors.textSecondary, fontSize: fontSizes.md } as any,
-  header: { marginBottom: spacing.sm } as any,
-  pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
-  pageSubtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 } as any,
-
-  trialBanner: {
-    flexDirection: 'row', alignItems: 'center', gap: spacing.md,
-    backgroundColor: colors.infoBg, borderRadius: radius.lg, padding: spacing.lg,
-    borderWidth: 1, borderColor: '#BFD7F5',
-  } as any,
-  bannerText: { flex: 1 } as any,
-  bannerTitle: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.deepBlue } as any,
-  bannerSub: { fontSize: fontSizes.sm, color: colors.textSecondary, marginTop: 2 } as any,
-
-  expiredBanner: {
-    flexDirection: 'row', alignItems: 'center', gap: spacing.md,
-    backgroundColor: colors.dangerBg, borderRadius: radius.lg, padding: spacing.lg,
-    borderWidth: 1, borderColor: '#F0C0C2',
-  } as any,
-  bannerTitleDanger: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.danger } as any,
-  bannerSubDanger: { fontSize: fontSizes.sm, color: colors.textSecondary, marginTop: 2 } as any,
-
-  activeBanner: {
-    flexDirection: 'row', alignItems: 'center', gap: spacing.md,
-    backgroundColor: colors.successBg, borderRadius: radius.lg, padding: spacing.lg,
-    borderWidth: 1, borderColor: '#C8E6D6',
-  } as any,
-
-  planCard: { padding: spacing.xl } as any,
-  planHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginBottom: spacing.lg } as any,
-  planIconWrap: { width: 56, height: 56, borderRadius: radius.lg, backgroundColor: '#E0EAFB', alignItems: 'center', justifyContent: 'center' } as any,
-  planHeaderText: { flex: 1 } as any,
+  page: { flex: 1, backgroundColor: colors.background } as any,
+  content: { padding: spacing.xl, gap: spacing.lg, maxWidth: 760, width: '100%', alignSelf: 'center' } as any,
+  title: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text, letterSpacing: -0.5 } as any,
+  banner: { padding: spacing.md, borderRadius: 8 } as any,
+  bannerText: { fontSize: fontSizes.sm, lineHeight: 20 } as any,
+  headRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm } as any,
   planName: { fontSize: fontSizes.xl, fontWeight: fontWeights.bold, color: colors.text } as any,
-  planDesc: { fontSize: fontSizes.sm, color: colors.textSecondary, marginTop: 2 } as any,
-
-  priceRow: { flexDirection: 'row', alignItems: 'baseline', gap: 4, marginBottom: spacing.lg } as any,
-  priceAmount: { fontSize: fontSizes.xxxl, fontWeight: fontWeights.bold, color: colors.navy } as any,
-  pricePer: { fontSize: fontSizes.md, color: colors.textSecondary } as any,
-
-  features: { gap: spacing.md } as any,
-  featureRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm } as any,
-  checkIcon: { width: 22, height: 22, borderRadius: 11, backgroundColor: colors.successBg, alignItems: 'center', justifyContent: 'center' } as any,
-  featureText: { fontSize: fontSizes.sm, color: colors.text, flex: 1 } as any,
-
-  paywallCard: { alignItems: 'center', gap: spacing.md, padding: spacing.xl, borderColor: colors.danger, borderWidth: 2 } as any,
-  paywallTitle: { fontSize: fontSizes.lg, fontWeight: fontWeights.bold, color: colors.danger } as any,
-  paywallText: { fontSize: fontSizes.sm, color: colors.textSecondary, textAlign: 'center', lineHeight: 22 } as any,
-
-  subscribeCard: { gap: spacing.md, padding: spacing.xl } as any,
-  subscribeTitle: { fontSize: fontSizes.lg, fontWeight: fontWeights.bold, color: colors.text } as any,
-  subscribeText: { fontSize: fontSizes.sm, color: colors.textSecondary, lineHeight: 22 } as any,
-
-  activeCard: { padding: spacing.lg } as any,
-  activeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md } as any,
-  activeText: { fontSize: fontSizes.sm, color: colors.success, flex: 1 } as any,
-
-  laterBtn: { alignSelf: 'center', paddingVertical: spacing.md } as any,
-  laterText: { fontSize: fontSizes.sm, color: colors.textSecondary } as any,
-
-  historySection: { marginTop: spacing.sm } as any,
-  sectionTitle: { fontSize: fontSizes.sm, fontWeight: fontWeights.semibold, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: spacing.sm } as any,
-  historyEmpty: { fontSize: fontSizes.sm, color: colors.textSecondary, textAlign: 'center', paddingVertical: spacing.md } as any,
-  historyRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: spacing.sm } as any,
-  historyLeft: { flexDirection: 'row', alignItems: 'center', gap: spacing.md } as any,
-  historyLabel: { fontSize: fontSizes.sm, fontWeight: fontWeights.medium, color: colors.text } as any,
-  historyDate: { fontSize: fontSizes.xs, color: colors.textSecondary, marginTop: 2 } as any,
-  historyAmount: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.text } as any,
+  body: { fontSize: fontSizes.md, color: colors.textSecondary, lineHeight: 23, marginTop: spacing.xs } as any,
+  trial: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.text, marginTop: spacing.md } as any,
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.lg } as any,
+  note: { fontSize: fontSizes.xs, color: colors.textSecondary, marginTop: spacing.md } as any,
+  cardTitle: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.text, marginBottom: spacing.md } as any,
+  item: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: 6 } as any,
+  itemText: { fontSize: fontSizes.sm, color: colors.text } as any,
 });

@@ -1,44 +1,67 @@
+/**
+ * BusinessIQ palette: green, white and black.
+ *
+ * Legacy token names (navy, blue, deepBlue) are kept so every existing screen
+ * picks up the new palette; prefer the semantic names (ink, primary, live) in new code.
+ */
+const ink = '#0C110D';        // text and dark panels: black with a faint ledger-green cast
+const primary = '#0E7A3E';    // ledger green: primary actions (5.4:1 on white)
+const primaryDark = '#0A5C2F';
+const live = '#2FBF71';       // receipt green: "just happened" signals and chart highlights
+const mint = '#E8F5EC';
+
 export const colors = {
-  // Brand
-  navy: '#14243A',
-  blue: '#2563EB',
-  deepBlue: '#173B72',
+  // Semantic brand tokens
+  ink,
+  primary,
+  primaryDark,
+  live,
+  mint,
+  inkSurface: '#151C17',      // raised surface on dark panels
+  neutralData: '#7B8799',     // comparison / secondary series (3:1 on white, distinct from brand green)
+  gridline: '#EDF1F5',
+  inkBorder: '#26302A',
+
+  // Legacy names mapped onto the new palette
+  navy: ink,
+  blue: primary,
+  deepBlue: primaryDark,
 
   // Surfaces
-  background: '#F6F8FB',
+  background: '#F4F6F9',
   surface: '#FFFFFF',
-  surfaceAlt: '#F0F3F8',
+  surfaceAlt: '#EEF2F6',
 
   // Text
-  text: '#172033',
-  textSecondary: '#687589',
+  text: ink,
+  textSecondary: '#5B6576',
   textInverse: '#FFFFFF',
-  textInverseSecondary: '#B8C4D6',
+  textInverseSecondary: '#A9B7AD',
 
   // Borders
-  border: '#E5EAF1',
-  borderDark: '#C9D2E0',
+  border: '#E2E8F0',
+  borderDark: '#CBD5E1',
 
   // Status
-  success: '#16865B',
-  successBg: '#E6F4EE',
-  warning: '#D99123',
-  warningBg: '#FBF1E0',
-  danger: '#D94B50',
-  dangerBg: '#FCE8E9',
-  info: '#3283CF',
-  infoBg: '#E5F0FA',
+  success: '#0E7A3E',
+  successBg: mint,
+  warning: '#B7791F',
+  warningBg: '#FBF3E2',
+  danger: '#C2410C',
+  dangerBg: '#FDEDE6',
+  info: '#1F6F5C',
+  infoBg: '#E6F2EF',
 
-  // Chart palette
+  // Chart palette: greens first, then quiet neutrals and two warm signals
   chart: {
-    primary: '#2563EB',
-    secondary: '#3283CF',
-    success: '#16865B',
-    warning: '#D99123',
-    danger: '#D94B50',
-    purple: '#7C5CFC',
-    teal: '#1B9E8E',
-    navy: '#14243A',
+    primary: primary,
+    secondary: live,
+    success: '#5FA77E',
+    warning: '#B7791F',
+    danger: '#C2410C',
+    purple: '#2E4A3A',
+    teal: '#94C9A9',
+    navy: ink,
   },
 } as const;
 

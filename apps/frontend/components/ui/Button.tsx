@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { colors, spacing, radius, fontSizes, fontWeights } from '@/theme';
 
-type Variant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger';
+type Variant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger' | 'neutral';
 type Size = 'sm' | 'md' | 'lg';
 
 interface ButtonProps {
@@ -48,6 +48,9 @@ export function Button({
     <TouchableOpacity
       onPress={onPress}
       disabled={isDisabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: isDisabled, busy: loading }}
       activeOpacity={0.7}
       style={[
         styles.base,
@@ -77,6 +80,7 @@ function variantBg(v: Variant): string {
     case 'secondary': return colors.navy;
     case 'outline': return 'transparent';
     case 'ghost': return 'transparent';
+    case 'neutral': return colors.surface;
     case 'danger': return colors.danger;
   }
 }
@@ -91,6 +95,8 @@ function variantFg(v: Variant): string {
       return colors.blue;
     case 'ghost':
       return colors.blue;
+    case 'neutral':
+      return colors.ink;
   }
 }
 
@@ -104,6 +110,8 @@ function variantBorder(v: Variant): string {
       return colors.blue;
     case 'ghost':
       return 'transparent';
+    case 'neutral':
+      return colors.borderDark;
   }
 }
 

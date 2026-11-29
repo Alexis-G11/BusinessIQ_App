@@ -42,6 +42,7 @@ export interface Business {
   name: string;
   legal_name: string | null;
   industry: string | null;
+  business_size?: 'micro' | 'small' | 'medium' | null;
   business_type: BusinessType | null;
   country: string | null;
   currency: string;

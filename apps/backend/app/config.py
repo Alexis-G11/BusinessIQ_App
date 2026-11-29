@@ -24,13 +24,29 @@ class Settings(BaseSettings):
     supabase_jwt_secret: str | None = None  # only for projects using the legacy HS256 secret
     auth_email_redirect_url: str = "http://localhost:8081/auth/callback"
 
-    # --- Stripe ---
-    stripe_secret_key: str
+    # --- Access & billing ---
+    # While BILLING_ENABLED is false every verified business has full free access
+    # (early-access mode). Flip it to true once Stripe prices are live.
+    billing_enabled: bool = False
+    trial_days: int = 14
+    # Phone (SMS) verification protects the free trial from abuse. Needs an SMS
+    # provider configured in Supabase Auth; set to false until that is ready.
+    require_phone_verification: bool = True
+    app_url: str = "http://localhost:8081"
+
+    # --- Stripe (only used when BILLING_ENABLED=true) ---
+    stripe_secret_key: str | None = None
+    stripe_price_id: str | None = None  # recurring price for the BusinessIQ plan
     stripe_platform_webhook_secret: str | None = None
     stripe_connect_webhook_secret: str | None = None  # only if you add Stripe Connect
 
-    # --- AI assistant (optional until that feature is built) ---
+    # --- AI assistant ---
     anthropic_api_key: str | None = None
+    anthropic_model: str = "claude-sonnet-5-5"
+    ai_daily_message_limit: int = 100  # per user per day
+
+    # --- Abuse protection ---
+    auth_rate_limit_per_minute: int = 10  # per IP on signup/resend/onboarding endpoints
 
     @field_validator("environment")
     @classmethod

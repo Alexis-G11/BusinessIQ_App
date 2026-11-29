@@ -1,163 +1,195 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, KeyboardAvoidingView, Platform } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
+} from 'react-native';
+import { Send, Sparkles, User, Database } from 'lucide-react-native';
 import { useBusiness } from '@/context/BusinessContext';
-import { useDashboardStats, useSales, useProducts, useContacts, useInvoices } from '@/hooks/useBusinessData';
-import { colors, spacing, fontSizes, fontWeights } from '@/theme';
-import { formatCurrency, formatCompactCurrency } from '@/lib/format';
-import { Sparkles, Send, User } from 'lucide-react-native';
+import { backendAssistantApi } from '@/lib/backend';
+import { colors, fontSizes, fontWeights, spacing } from '@/theme';
 
 interface Message {
   role: 'user' | 'assistant';
   content: string;
+  sources?: string[];
+  error?: boolean;
 }
 
-const SUGGESTED_QUESTIONS = [
-  'What is my current profit?',
-  'How much revenue have I earned?',
-  'Which expenses are highest?',
-  'How many customers do I have?',
-  'Are there any overdue invoices?',
+const SUGGESTIONS = [
+  'How is my business doing this month compared with last month?',
+  'What was my profit last week, and what ate into it?',
+  'Which products should I reorder this week?',
+  'Who owes me money, and for how long?',
+  'What will sales look like over the next two weeks?',
 ];
+
+const TOOL_LABELS: Record<string, string> = {
+  get_dashboard: 'dashboard figures',
+  get_income_statement: 'profit and loss',
+  get_balance_sheet: 'balance sheet',
+  get_sales_summary: 'sales records',
+  get_stock_alerts: 'stock levels',
+  search_products: 'product list',
+};
+
+/** Renders **bold** and simple "- " bullets from the assistant's reply. */
+function RichText({ text, inverse }: { text: string; inverse?: boolean }) {
+  return (
+    <View style={{ gap: 6 }}>
+      {text.split('\n').filter((l, i, arr) => l.trim() || (i > 0 && arr[i - 1].trim())).map((line, i) => {
+        const bullet = /^\s*([-*•]|\d+\.)\s+/.test(line);
+        const content = line.replace(/^\s*([-*•])\s+/, '').replace(/^#+\s*/, '');
+        const parts = content.split(/(\*\*[^*]+\*\*)/g);
+        return (
+          <View key={i} style={bullet ? styles.bulletRow : undefined}>
+            {bullet && <Text style={[styles.bubbleText, inverse && styles.inverse]}>•</Text>}
+            <Text style={[styles.bubbleText, inverse && styles.inverse, bullet && { flex: 1 }]}>
+              {parts.map((p, j) => (p.startsWith('**') && p.endsWith('**')
+                ? <Text key={j} style={{ fontWeight: fontWeights.semibold }}>{p.slice(2, -2)}</Text>
+                : <Text key={j}>{p}</Text>))}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
 
 export default function AIAssistantScreen() {
   const { currentBusiness } = useBusiness();
-  const { stats } = useDashboardStats();
-  const { data: sales } = useSales();
-  const { data: products } = useProducts();
-  const { data: customers } = useContacts('customer');
-  const { data: invoices } = useInvoices();
-
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      role: 'assistant',
-      content: `Hello! I'm your BusinessIQ assistant${currentBusiness ? ` for ${currentBusiness.name}` : ''}. Ask me about your revenue, expenses, profit, customers, or inventory.`,
-    },
-  ]);
+  const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [status, setStatus] = useState<{ enabled: boolean; daily_limit: number } | null>(null);
+  const [remaining, setRemaining] = useState<number | null>(null);
+  const scrollRef = useRef<ScrollView>(null);
 
-  const generateResponse = (question: string): string => {
-    if (!stats || !currentBusiness) return 'I need some business data first. Try recording some sales and expenses.';
-    const currency = currentBusiness.currency;
-    const currencyExponent = currentBusiness.currency_exponent;
-    const q = question.toLowerCase();
+  useEffect(() => {
+    if (!currentBusiness) return;
+    backendAssistantApi.status(currentBusiness.id).then(setStatus).catch(() => setStatus({ enabled: false, daily_limit: 0 }));
+  }, [currentBusiness]);
 
-    if (q.includes('profit') || q.includes('net')) {
-      const profit = stats.revenue - stats.expenses;
-      const margin = stats.revenue > 0 ? ((profit / stats.revenue) * 100).toFixed(1) : '0';
-      return `Your net profit is ${formatCurrency(profit, currency, currencyExponent)}. That's a ${margin}% profit margin on ${formatCurrency(stats.revenue, currency, currencyExponent)} in total revenue.`;
-    }
-    if (q.includes('revenue') || q.includes('sales') || q.includes('income')) {
-      const completedSales = sales.filter((s) => s.status === 'completed');
-      return `Your total revenue from ${completedSales.length} completed sales is ${formatCurrency(stats.revenue, currency, currencyExponent)}. This month you've earned ${formatCompactCurrency(stats.monthRevenue, currency, currencyExponent)}.`;
-    }
-    if (q.includes('expense') || q.includes('cost')) {
-      if (stats.expenseByCategory.length === 0) return 'You have no recorded expenses yet.';
-      const sorted = [...stats.expenseByCategory].sort((a, b) => b.value - a.value);
-      const top = sorted.slice(0, 3);
-      return `Your total expenses are ${formatCurrency(stats.expenses, currency, currencyExponent)}. Your highest spending categories are: ${top.map((e) => `${e.label} (${formatCurrency(e.value, currency, currencyExponent)})`).join(', ')}.`;
-    }
-    if (q.includes('customer')) {
-      return `You have ${customers.length} customers in your contact list.`;
-    }
-    if (q.includes('product') || q.includes('inventory') || q.includes('stock')) {
-      const lowStock = products.filter((p) => Number(p.stock_quantity) <= Number(p.reorder_threshold));
-      const outOfStock = products.filter((p) => Number(p.stock_quantity) <= 0);
-      return `You have ${products.length} products. ${lowStock.length} are below their reorder threshold and ${outOfStock.length} are out of stock.`;
-    }
-    if (q.includes('overdue') || q.includes('invoice') || q.includes('receivable')) {
-      const overdue = invoices.filter((i) => i.status !== 'paid' && i.status !== 'void' && new Date(i.due_date) < new Date());
-      const totalOverdue = overdue.reduce((sum, i) => sum + Number(i.total - i.paid_amount), 0);
-      if (overdue.length === 0) return 'You have no overdue invoices. All your receivables are current.';
-      return `You have ${overdue.length} overdue invoice${overdue.length !== 1 ? 's' : ''} totaling ${formatCurrency(totalOverdue, currency, currencyExponent)} in outstanding payments.`;
-    }
-    if (q.includes('cash')) {
-      const cashFlow = stats.revenue - stats.expenses;
-      return `Your net cash position is ${formatCurrency(cashFlow, currency, currencyExponent)} based on ${formatCurrency(stats.revenue, currency, currencyExponent)} in revenue minus ${formatCurrency(stats.expenses, currency, currencyExponent)} in expenses.`;
-    }
-    return `I can help with questions about your revenue (${formatCurrency(stats.revenue, currency, currencyExponent)}), expenses (${formatCurrency(stats.expenses, currency, currencyExponent)}), profit (${formatCurrency(stats.profit, currency, currencyExponent)}), customers (${customers.length}), products (${products.length}), or invoices. Try asking about any of these topics.`;
-  };
+  useEffect(() => {
+    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 50);
+  }, [messages, loading]);
 
-  const sendMessage = async (text: string) => {
-    if (!text.trim()) return;
-    const newMessages: Message[] = [...messages, { role: 'user', content: text }];
-    setMessages(newMessages);
+  const send = async (text: string) => {
+    const question = text.trim();
+    if (!question || loading || !currentBusiness) return;
+    const history: Message[] = [...messages.filter((m) => !m.error), { role: 'user', content: question }];
+    setMessages((prev) => [...prev, { role: 'user', content: question }]);
     setInput('');
     setLoading(true);
-
-    setTimeout(() => {
-      const response = generateResponse(text);
-      setMessages((prev) => [...prev, { role: 'assistant', content: response }]);
+    try {
+      const reply = await backendAssistantApi.chat(
+        currentBusiness.id,
+        history.slice(-20).map(({ role, content }) => ({ role, content })),
+      );
+      setRemaining(reply.messages_remaining_today);
+      const sources = Array.from(new Set(reply.tools_used.map((t) => TOOL_LABELS[t.name] ?? t.name)));
+      setMessages((prev) => [...prev, { role: 'assistant', content: reply.reply, sources }]);
+    } catch (e) {
+      setMessages((prev) => [...prev, {
+        role: 'assistant',
+        content: e instanceof Error ? e.message : 'Something went wrong. Try again.',
+        error: true,
+      }]);
+    } finally {
       setLoading(false);
-    }, 500);
+    }
   };
+
+  const disabled = status !== null && !status.enabled;
 
   return (
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
-      <View style={styles.container}>
-        <View style={styles.header}>
-          <View style={styles.headerLeft}>
-            <View style={styles.aiIcon}><Sparkles size={20} color={colors.textInverse} /></View>
-            <View>
-              <Text style={styles.pageTitle}>AI Assistant</Text>
-              <Text style={styles.pageSubtitle}>Ask questions about your business</Text>
-            </View>
-          </View>
+      <View style={styles.header}>
+        <View style={styles.aiIcon}><Sparkles size={18} color={colors.textInverse} /></View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.title}>Ask about your business</Text>
+          <Text style={styles.subtitle}>
+            Answers come from {currentBusiness?.name ?? 'your'} records only. The assistant can read your numbers but never changes them.
+          </Text>
         </View>
+        {remaining !== null && <Text style={styles.quota}>{remaining} questions left today</Text>}
+      </View>
 
-        {messages.length <= 1 && (
-          <View style={styles.suggestions}>
-            <Text style={styles.suggestionsTitle}>Try asking:</Text>
-            {SUGGESTED_QUESTIONS.map((q) => (
-              <TouchableOpacity key={q} style={styles.suggestionChip} onPress={() => sendMessage(q)}>
+      <ScrollView ref={scrollRef} style={styles.messages} contentContainerStyle={styles.messagesContent}>
+        {disabled && (
+          <View style={styles.notice}>
+            <Text style={styles.noticeText}>
+              The assistant isn’t switched on for this workspace yet. An administrator needs to add an Anthropic API key to the server (see the setup guide).
+            </Text>
+          </View>
+        )}
+
+        {messages.length === 0 && !disabled && (
+          <View style={styles.empty}>
+            <Text style={styles.emptyTitle}>Try one of these, or ask in your own words, in your own language.</Text>
+            {SUGGESTIONS.map((q) => (
+              <TouchableOpacity key={q} style={styles.suggestion} onPress={() => void send(q)} accessibilityRole="button">
                 <Text style={styles.suggestionText}>{q}</Text>
               </TouchableOpacity>
             ))}
           </View>
         )}
 
-        <ScrollView style={styles.messages} contentContainerStyle={styles.messagesContent}>
-          {messages.map((msg, i) => (
-            <View key={i} style={[styles.message, msg.role === 'user' && styles.userMessage]}>
-              {msg.role === 'assistant' ? (
-                <View style={styles.assistantAvatar}>
-                  <Sparkles size={16} color={colors.textInverse} />
-                </View>
-              ) : (
-                <View style={styles.userAvatar}>
-                  <User size={16} color={colors.textInverse} />
+        {messages.map((m, i) => (
+          <View key={i} style={[styles.message, m.role === 'user' && styles.userMessage]}>
+            <View style={[styles.avatar, m.role === 'user' ? styles.userAvatar : styles.botAvatar]}>
+              {m.role === 'user' ? <User size={15} color={colors.textInverse} /> : <Sparkles size={15} color={colors.textInverse} />}
+            </View>
+            <View style={{ flexShrink: 1, gap: 6 }}>
+              <View style={[styles.bubble, m.role === 'user' ? styles.userBubble : styles.botBubble, m.error && styles.errorBubble]}>
+                <RichText text={m.content} inverse={m.role === 'user'} />
+              </View>
+              {m.sources && m.sources.length > 0 && (
+                <View style={styles.sources}>
+                  <Database size={12} color={colors.textSecondary} />
+                  <Text style={styles.sourcesText}>Checked your {m.sources.join(', ')}</Text>
                 </View>
               )}
-              <View style={[styles.bubble, msg.role === 'user' ? styles.userBubble : styles.assistantBubble]}>
-                <Text style={[styles.bubbleText, msg.role === 'user' && styles.userBubbleText]}>{msg.content}</Text>
-              </View>
             </View>
-          ))}
-          {loading && (
-            <View style={[styles.message]}>
-              <View style={styles.assistantAvatar}>
-                <Sparkles size={16} color={colors.textInverse} />
-              </View>
-              <View style={[styles.bubble, styles.assistantBubble]}>
-                <Text style={styles.typingText}>Analyzing your data...</Text>
-              </View>
-            </View>
-          )}
-        </ScrollView>
+          </View>
+        ))}
 
-        <View style={styles.inputRow}>
-          <TextInput
-            style={styles.input}
-            placeholder="Ask about your business..."
-            value={input}
-            onChangeText={setInput}
-            placeholderTextColor={colors.textSecondary}
-            multiline
-          />
-          <TouchableOpacity style={styles.sendBtn} onPress={() => sendMessage(input)} disabled={!input.trim() || loading}>
-            <Send size={20} color={input.trim() ? colors.textInverse : colors.textSecondary} />
-          </TouchableOpacity>
-        </View>
+        {loading && (
+          <View style={styles.message}>
+            <View style={[styles.avatar, styles.botAvatar]}><Sparkles size={15} color={colors.textInverse} /></View>
+            <View style={[styles.bubble, styles.botBubble]}>
+              <Text style={styles.thinking}>Looking through your records…</Text>
+            </View>
+          </View>
+        )}
+      </ScrollView>
+
+      <View style={styles.inputRow}>
+        <TextInput
+          style={styles.input}
+          placeholder={disabled ? 'Assistant not available' : 'Ask about sales, profit, stock, customers…'}
+          value={input}
+          onChangeText={setInput}
+          placeholderTextColor={colors.textSecondary}
+          multiline
+          editable={!disabled}
+          maxLength={2000}
+          onKeyPress={(e) => {
+            const ev = e.nativeEvent as unknown as { key: string; shiftKey?: boolean };
+            if (Platform.OS === 'web' && ev.key === 'Enter' && !ev.shiftKey) {
+              (e as unknown as { preventDefault: () => void }).preventDefault();
+              void send(input);
+            }
+          }}
+          accessibilityLabel="Your question"
+        />
+        <TouchableOpacity
+          style={[styles.sendBtn, (!input.trim() || loading || disabled) && styles.sendDisabled]}
+          onPress={() => void send(input)}
+          disabled={!input.trim() || loading || disabled}
+          accessibilityRole="button"
+          accessibilityLabel="Send question"
+        >
+          <Send size={18} color={colors.textInverse} />
+        </TouchableOpacity>
       </View>
     </KeyboardAvoidingView>
   );
@@ -165,29 +197,36 @@ export default function AIAssistantScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.background } as any,
-  container: { flex: 1, flexDirection: 'column' } as any,
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: spacing.xl, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface } as any,
-  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: spacing.md } as any,
-  aiIcon: { width: 40, height: 40, borderRadius: 10, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center' } as any,
-  pageTitle: { fontSize: fontSizes.xl, fontWeight: fontWeights.bold, color: colors.text } as any,
-  pageSubtitle: { fontSize: fontSizes.sm, color: colors.textSecondary, marginTop: 2 } as any,
-  suggestions: { padding: spacing.xl, gap: spacing.sm } as any,
-  suggestionsTitle: { fontSize: fontSizes.sm, fontWeight: fontWeights.semibold, color: colors.textSecondary, marginBottom: spacing.xs } as any,
-  suggestionChip: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: spacing.md } as any,
-  suggestionText: { fontSize: fontSizes.md, color: colors.blue } as any,
-  messages: { flex: 1, paddingHorizontal: spacing.xl } as any,
-  messagesContent: { paddingBottom: spacing.xl, gap: spacing.md } as any,
-  message: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start', maxWidth: '85%' } as any,
+  header: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.xl, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface, flexWrap: 'wrap' } as any,
+  aiIcon: { width: 38, height: 38, borderRadius: 10, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' } as any,
+  title: { fontSize: fontSizes.xl, fontWeight: fontWeights.bold, color: colors.text, letterSpacing: -0.4 } as any,
+  subtitle: { fontSize: fontSizes.sm, color: colors.textSecondary, marginTop: 2 } as any,
+  quota: { fontSize: fontSizes.xs, color: colors.textSecondary } as any,
+  messages: { flex: 1 } as any,
+  messagesContent: { padding: spacing.xl, gap: spacing.lg, maxWidth: 860, width: '100%', alignSelf: 'center' } as any,
+  notice: { backgroundColor: colors.warningBg, borderRadius: 10, padding: spacing.lg } as any,
+  noticeText: { color: '#7A4E0B', fontSize: fontSizes.sm, lineHeight: 20 } as any,
+  empty: { gap: spacing.sm } as any,
+  emptyTitle: { fontSize: fontSizes.sm, color: colors.textSecondary, marginBottom: spacing.xs } as any,
+  suggestion: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: spacing.md } as any,
+  suggestionText: { fontSize: fontSizes.md, color: colors.text } as any,
+  message: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start', maxWidth: '88%' } as any,
   userMessage: { alignSelf: 'flex-end', flexDirection: 'row-reverse' } as any,
-  assistantAvatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center' } as any,
-  userAvatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.blue, alignItems: 'center', justifyContent: 'center' } as any,
-  bubble: { borderRadius: 12, padding: spacing.md, flex: 1 } as any,
-  assistantBubble: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border } as any,
-  userBubble: { backgroundColor: colors.blue } as any,
-  bubbleText: { fontSize: fontSizes.sm, color: colors.text, lineHeight: 22 } as any,
-  userBubbleText: { color: colors.textInverse } as any,
-  typingText: { fontSize: fontSizes.sm, color: colors.textSecondary, fontStyle: 'italic' } as any,
+  avatar: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' } as any,
+  botAvatar: { backgroundColor: colors.ink } as any,
+  userAvatar: { backgroundColor: colors.primary } as any,
+  bubble: { borderRadius: 12, padding: spacing.md } as any,
+  botBubble: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border } as any,
+  userBubble: { backgroundColor: colors.primary } as any,
+  errorBubble: { backgroundColor: colors.dangerBg, borderColor: colors.dangerBg } as any,
+  bubbleText: { fontSize: fontSizes.sm, color: colors.text, lineHeight: 21 } as any,
+  inverse: { color: colors.textInverse } as any,
+  bulletRow: { flexDirection: 'row', gap: 6 } as any,
+  thinking: { fontSize: fontSizes.sm, color: colors.textSecondary, fontStyle: 'italic' } as any,
+  sources: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: 4 } as any,
+  sourcesText: { fontSize: fontSizes.xs, color: colors.textSecondary } as any,
   inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.sm, padding: spacing.lg, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border } as any,
-  input: { flex: 1, fontSize: fontSizes.md, color: colors.text, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: spacing.md, paddingVertical: spacing.md, maxHeight: 120, outlineStyle: 'none' } as any,
-  sendBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.blue, alignItems: 'center', justifyContent: 'center' } as any,
+  input: { flex: 1, fontSize: fontSizes.md, color: colors.text, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: spacing.md, paddingVertical: spacing.md, maxHeight: 140, outlineStyle: 'none' } as any,
+  sendBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' } as any,
+  sendDisabled: { backgroundColor: colors.borderDark } as any,
 });

@@ -9,12 +9,36 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import engine, get_db
-from app.routers import auth, products, categories, customers, suppliers, inventory, sales, payments, purchases, expenses, organizations, reports, memberships, audit
+from app.routers import (
+    analytics,
+    assistant,
+    audit,
+    auth,
+    billing,
+    bookkeeping,
+    categories,
+    customers,
+    expenses,
+    inventory,
+    memberships,
+    organizations,
+    payments,
+    products,
+    purchases,
+    reports,
+    sales,
+    suppliers,
+)
+from app.security import SecurityHeadersMiddleware
 
 logging.basicConfig(
     level=logging.INFO if settings.is_production else logging.DEBUG,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+# Low-level HTTP libraries log request headers (including API keys) at DEBUG.
+# Keep them quiet in every environment so secrets never reach the terminal or log files.
+for _noisy in ("httpcore", "hpack", "h2", "httpx", "urllib3", "asyncio", "watchfiles", "multipart"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
 logger = logging.getLogger("businessiq")
 
 
@@ -35,6 +59,7 @@ app = FastAPI(
     openapi_url=None if settings.is_production else "/openapi.json",
 )
 
+app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -48,12 +73,30 @@ app.add_middleware(
 async def unhandled_exception_handler(request: Request, exc: Exception):
     # Log the full error for us; give the caller nothing that leaks internals.
     logger.exception("Unhandled error on %s %s", request.method, request.url.path)
-    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+    response = JSONResponse(status_code=500, content={"detail": "Internal server error"})
+    # Server errors bypass the CORS middleware; without this header the browser
+    # hides the real error and only says "Failed to fetch".
+    origin = request.headers.get("origin")
+    if origin and origin in settings.cors_origin_list:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Vary"] = "Origin"
+    return response
 
 
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+@app.get("/api/v1/config")
+async def public_config():
+    """Non-secret switches the app needs before sign-in."""
+    return {
+        "billing_enabled": settings.billing_enabled,
+        "require_phone_verification": settings.require_phone_verification,
+        "trial_days": settings.trial_days,
+        "assistant_enabled": bool(settings.anthropic_api_key),
+    }
 
 
 @app.get("/health/db")
@@ -70,6 +113,7 @@ app.include_router(customers.router)
 app.include_router(suppliers.router)
 app.include_router(inventory.router)
 app.include_router(sales.router)
+app.include_router(bookkeeping.router)
 app.include_router(payments.router)
 app.include_router(purchases.router)
 app.include_router(expenses.router)
@@ -77,3 +121,6 @@ app.include_router(organizations.router)
 app.include_router(reports.router)
 app.include_router(memberships.router)
 app.include_router(audit.router)
+app.include_router(analytics.router)
+app.include_router(assistant.router)
+app.include_router(billing.router)

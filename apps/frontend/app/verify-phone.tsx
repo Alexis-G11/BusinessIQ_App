@@ -9,7 +9,7 @@ import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 
 export default function VerifyPhoneScreen() {
   const router = useRouter();
-  const { session, profile, loading: authLoading, phoneVerificationRequired, refreshProfile, signOut } = useAuth();
+  const { session, profile, phoneNumber, loading: authLoading, phoneVerificationRequired, refreshProfile, signOut } = useAuth();
   const [phoneInput, setPhoneInput] = useState<string | null>(null);
   const [code, setCode] = useState('');
   const [codeSent, setCodeSent] = useState(false);
@@ -22,7 +22,7 @@ export default function VerifyPhoneScreen() {
     if (!authLoading && session && !phoneVerificationRequired) router.replace('/(app)');
   }, [authLoading, session, phoneVerificationRequired, router]);
 
-  const phone = phoneInput ?? profile?.phone ?? '';
+  const phone = phoneInput ?? phoneNumber ?? profile?.phone ?? '';
   const normalizedPhone = phone.replace(/[\s().-]/g, '');
 
   const sendCode = async () => {
@@ -89,7 +89,7 @@ export default function VerifyPhoneScreen() {
         <Text style={styles.brand}>BusinessIQ</Text>
         <Text style={styles.title}>Verify your phone</Text>
         <Text style={styles.subtitle}>
-          Confirm your phone number before using business features. Your 7-day trial starts after verification.
+          Confirm your phone number to protect your account. It only takes a moment.
         </Text>
 
         {error && <View style={styles.errorBox}><Text style={styles.errorText}>{error}</Text></View>}

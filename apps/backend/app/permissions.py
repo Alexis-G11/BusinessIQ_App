@@ -3,10 +3,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from fastapi import Depends, Header, HTTPException
-from sqlalchemy import select
+from sqlalchemy import ARRAY, String, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user
+from app.config import settings
 from app.database import get_db
 from app.models.organization import Organization
 from app.models.role import Permission, RolePermission, UserRole
@@ -38,46 +39,50 @@ async def get_org_context(
     db: AsyncSession = Depends(get_db),
 ) -> OrgContext:
     """Dependency: work out which business this request is for and what the user may do in it."""
-    # 1. Every business this user belongs to.
-    result = await db.execute(
-        select(OrganizationUser).where(
-            OrganizationUser.user_id == user.id,
-            OrganizationUser.revoked_at.is_(None),
+    # One round trip: every active membership with its business and the permission
+    # codes the user holds there (the database may be far away, so trips are costly).
+    codes_subquery = (
+        select(func.coalesce(func.array_agg(Permission.code), literal([], ARRAY(String))))
+        .select_from(Permission)
+        .join(RolePermission, RolePermission.permission_id == Permission.id)
+        .join(UserRole, UserRole.role_id == RolePermission.role_id)
+        .where(
+            UserRole.user_id == user.id,
+            UserRole.organization_id == OrganizationUser.organization_id,
         )
+        .correlate(OrganizationUser)
+        .scalar_subquery()
     )
-    memberships = result.scalars().all()
+    rows = (
+        await db.execute(
+            select(OrganizationUser, Organization, codes_subquery)
+            .join(Organization, Organization.id == OrganizationUser.organization_id)
+            .where(
+                OrganizationUser.user_id == user.id,
+                OrganizationUser.revoked_at.is_(None),
+            )
+        )
+    ).all()
 
-    # 2. Pick the business.
+    # Pick the business.
     if x_organization_id:
         try:
             wanted = uuid.UUID(x_organization_id)
         except ValueError:
             raise HTTPException(status_code=400, detail="X-Organization-Id is not a valid ID")
-        membership = next((m for m in memberships if m.organization_id == wanted), None)
-        if membership is None:
+        row = next((r for r in rows if r[0].organization_id == wanted), None)
+        if row is None:
             # Same message whether the business exists or not: don't reveal which IDs are real.
             raise HTTPException(status_code=403, detail="You do not belong to this business")
-    elif len(memberships) == 1:
-        membership = memberships[0]
-    elif not memberships:
+    elif len(rows) == 1:
+        row = rows[0]
+    elif not rows:
         raise HTTPException(status_code=403, detail="You do not belong to any business")
     else:
         raise HTTPException(status_code=400, detail="X-Organization-Id header is required")
 
-    # 3. The permission codes this user holds in THAT business (through their role there).
-    result = await db.execute(
-        select(Permission.code)
-        .join(RolePermission, RolePermission.permission_id == Permission.id)
-        .join(UserRole, UserRole.role_id == RolePermission.role_id)
-        .where(
-            UserRole.user_id == user.id,
-            UserRole.organization_id == membership.organization_id,
-        )
-    )
-    codes = frozenset(result.scalars().all())
-    organization = await db.get(Organization, membership.organization_id)
-    if organization is None:
-        raise HTTPException(status_code=404, detail="Business not found")
+    membership, organization, permission_codes = row
+    codes = frozenset(permission_codes or ())
 
     return OrgContext(
         user=user,
@@ -103,11 +108,14 @@ def require_permission(code: str):
             subscription_status=ctx.subscription_status,
             trial_ends_at=ctx.trial_ends_at,
             now=datetime.now(timezone.utc),
+            billing_enabled=settings.billing_enabled,
+            require_phone_verification=settings.require_phone_verification,
         ):
-            raise HTTPException(
-                status_code=403,
-                detail="Verify your phone and start or renew a subscription to use business features",
-            )
+            if settings.require_phone_verification and not ctx.phone_verified:
+                detail = "Verify your phone number to use business features"
+            else:
+                detail = "Your trial has ended. Choose a plan to keep using business features"
+            raise HTTPException(status_code=403, detail=detail)
         if not ctx.can(code):
             raise HTTPException(status_code=403, detail="You do not have permission to do this")
         return ctx

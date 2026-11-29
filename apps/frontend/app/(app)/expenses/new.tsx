@@ -5,6 +5,7 @@ import { useBusiness } from '@/context/BusinessContext';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { MoneyInput, parseAmount } from '@/components/ui/MoneyInput';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 import { expenseApi } from '@/lib/api';
 import { createIdempotencyKey } from '@/lib/backend';
@@ -58,7 +59,7 @@ export default function NewExpenseScreen() {
       setError('Description is required.');
       return;
     }
-    if (!form.amount || Number(form.amount) <= 0) {
+    if (!form.amount || !(parseAmount(form.amount) > 0)) {
       setError('Amount must be greater than 0.');
       return;
     }
@@ -97,7 +98,7 @@ export default function NewExpenseScreen() {
 
       <Card>
         <Input label="Description *" value={form.description} onChangeText={(v) => update('description', v)} placeholder="e.g. Office rent for October" />
-        <Input label="Amount *" value={form.amount} onChangeText={(v) => update('amount', v)} placeholder={currentBusiness?.currency_exponent === 0 ? '0' : '0.00'} keyboardType="numeric" hint={`In ${currentBusiness?.currency ?? 'USD'}`} />
+        <MoneyInput label="Amount *" value={form.amount} onChangeText={(v) => update('amount', v)} decimals={currentBusiness?.currency_exponent ?? 2} currency={currentBusiness?.currency} />
 
         <Text style={styles.label}>Category</Text>
         <View style={styles.chipRow}>
@@ -148,7 +149,7 @@ const styles = StyleSheet.create({
   label: { fontSize: fontSizes.sm, fontWeight: fontWeights.medium, color: colors.text, marginBottom: spacing.xs, marginTop: spacing.sm } as any,
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md } as any,
   chip: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface } as any,
-  chipSelected: { borderColor: colors.blue, backgroundColor: '#E0EAFB' } as any,
+  chipSelected: { borderColor: colors.blue, backgroundColor: colors.mint } as any,
   chipLabel: { fontSize: fontSizes.sm, color: colors.text } as any,
   chipLabelSelected: { color: colors.blue, fontWeight: fontWeights.semibold } as any,
   buttonRow: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.lg } as any,

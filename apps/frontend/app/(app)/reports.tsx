@@ -5,7 +5,7 @@ import { useSales, useExpenses } from '@/hooks/useBusinessData';
 import { Card } from '@/components/ui/Card';
 import { LoadingState, EmptyState } from '@/components/ui/States';
 import { formatCurrency, formatDate } from '@/lib/format';
-import { backendReportsApi, type BackendBalanceSheet, type BackendIncomeStatement } from '@/lib/backend';
+import { backendReportsApi, type BackendBalanceSheet, type BackendCashFlow, type BackendIncomeStatement } from '@/lib/backend';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 import { TrendingUp, TrendingDown, DollarSign, Wallet, ChevronDown, ChevronUp } from 'lucide-react-native';
 
@@ -40,6 +40,7 @@ export default function ReportsScreen() {
   const { data: expenses, loading: expensesLoading } = useExpenses();
   const [statement, setStatement] = useState<BackendIncomeStatement | null>(null);
   const [balanceSheet, setBalanceSheet] = useState<BackendBalanceSheet | null>(null);
+  const [cashFlow, setCashFlow] = useState<BackendCashFlow | null>(null);
   const [statementLoading, setStatementLoading] = useState(true);
   const [statementError, setStatementError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -59,12 +60,14 @@ export default function ReportsScreen() {
     setStatementLoading(true);
     setStatementError(null);
     try {
-      const [income, balance] = await Promise.all([
+      const [income, balance, flow] = await Promise.all([
         backendReportsApi.incomeStatement(currentBusiness.id, periodStart, periodEnd),
         backendReportsApi.balanceSheet(currentBusiness.id, periodEnd),
+        backendReportsApi.cashFlow(currentBusiness.id, periodStart, periodEnd).catch(() => null),
       ]);
       setStatement(income);
       setBalanceSheet(balance);
+      setCashFlow(flow);
     } catch (error) {
       setStatement(null);
       setBalanceSheet(null);
@@ -105,7 +108,7 @@ export default function ReportsScreen() {
   const reports: { id: ReportType; label: string; desc: string; icon: React.ReactNode }[] = [
     { id: 'income-statement', label: 'Income Statement', desc: 'Accrual basis · posted journal entries', icon: <TrendingUp size={20} color={colors.blue} /> },
     { id: 'balance-sheet', label: 'Balance Sheet', desc: `As of ${periodEnd} · current earnings included in equity`, icon: <DollarSign size={20} color={colors.info} /> },
-    { id: 'cash-flow', label: 'Cash Flow Statement', desc: 'Not available until cash-flow classifications are implemented', icon: <Wallet size={20} color={colors.success} /> },
+    { id: 'cash-flow', label: 'Cash Flow Statement', desc: `${periodStart} to ${periodEnd} · where your cash came from and went`, icon: <Wallet size={20} color={colors.success} /> },
     { id: 'sales-summary', label: 'Sales Summary', desc: 'Completed sales in this period', icon: <DollarSign size={20} color={colors.info} /> },
     { id: 'expense-summary', label: 'Expense Summary', desc: 'Expenses by category', icon: <TrendingDown size={20} color={colors.danger} /> },
   ];
@@ -168,7 +171,24 @@ export default function ReportsScreen() {
 
             {isOpen && report.id === 'cash-flow' && (
               <View style={styles.reportBody}>
-                <Text style={styles.emptyText}>A cash-flow statement is not available yet. BusinessIQ needs cash-flow classifications and a reconciled report method before it can present this figure.</Text>
+                {!cashFlow ? <Text style={styles.emptyText}>The cash-flow statement could not be loaded. Pull down to refresh.</Text> : <>
+                  <StatementRow label={`Cash and bank on ${cashFlow.period_start}`} value={Number(cashFlow.opening_cash)} currency={currency} exponent={currencyExponent} bold />
+                  <View style={styles.statementDivider} />
+                  {cashFlow.sections.length === 0 && <Text style={styles.emptyText}>No money came in or went out in this period.</Text>}
+                  {cashFlow.sections.map((section) => (
+                    <View key={section.key}>
+                      <Text style={styles.cfSection}>{section.label}</Text>
+                      {section.lines.map((line) => <FinancialLine key={line.label} label={line.label} value={Number(line.amount)} currency={currency} exponent={currencyExponent} />)}
+                      <StatementRow label={`Net ${section.label.charAt(0).toLowerCase()}${section.label.slice(1)}`} value={Number(section.total)} currency={currency} exponent={currencyExponent} bold />
+                      <View style={styles.statementDivider} />
+                    </View>
+                  ))}
+                  <StatementRow label="Net change in cash" value={Number(cashFlow.net_change)} currency={currency} exponent={currencyExponent} bold />
+                  <StatementRow label={`Cash and bank on ${cashFlow.period_end}`} value={Number(cashFlow.closing_cash)} currency={currency} exponent={currencyExponent} bold />
+                  {cashFlow.is_reconciled
+                    ? <Text style={styles.emptyText}>Matches the cash and bank balances in your books.</Text>
+                    : <Text accessibilityRole="alert" style={styles.errorText}>This does not match the cash and bank balances in your books ({formatCurrency(Number(cashFlow.closing_cash_in_books), currency, currencyExponent)}). Review recent entries.</Text>}
+                </>}
               </View>
             )}
 
@@ -247,7 +267,7 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: fontSizes.lg, fontWeight: fontWeights.semibold, color: colors.text, marginTop: spacing.md } as any,
   reportCard: { marginBottom: spacing.sm } as any,
   reportHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.md } as any,
-  reportIcon: { width: 40, height: 40, borderRadius: 8, backgroundColor: '#E0EAFB', alignItems: 'center', justifyContent: 'center' } as any,
+  reportIcon: { width: 40, height: 40, borderRadius: 8, backgroundColor: colors.mint, alignItems: 'center', justifyContent: 'center' } as any,
   reportInfo: { flex: 1 } as any,
   reportLabel: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.text } as any,
   reportDesc: { fontSize: fontSizes.sm, color: colors.textSecondary, marginTop: 2 } as any,

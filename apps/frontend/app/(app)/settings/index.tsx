@@ -44,8 +44,8 @@ export default function SettingsScreen() {
       title: 'Account',
       items: [
         { icon: User, label: 'Profile', action: () => setEditingProfile(true) },
-        { icon: Shield, label: 'Security', badge: 'Coming Soon' },
-        { icon: Bell, label: 'Notifications', badge: 'Coming Soon' },
+        { icon: Shield, label: 'Security and sign-in', action: () => router.push('/(app)/settings/security' as any) },
+        { icon: Bell, label: 'Stock alerts', action: () => router.push('/(app)/alerts' as any) },
       ],
     },
     {
@@ -55,14 +55,13 @@ export default function SettingsScreen() {
         { icon: Users, label: 'Team and invitations', action: () => router.push('/(app)/settings/team' as any) },
         { icon: Activity, label: 'Business activity', action: () => router.push('/(app)/settings/activity' as any) },
         { icon: Globe, label: 'Currency & Timezone', badge: currentBusiness?.currency ?? 'USD' },
-        { icon: CreditCard, label: 'Free Testing Access', action: () => router.push('/(app)/billing' as any), badge: 'Free' },
+        { icon: CreditCard, label: 'Plan and billing', action: () => router.push('/(app)/billing' as any) },
       ],
     },
     {
       title: 'Data',
       items: [
-        { icon: Shield, label: 'Data Export', badge: 'Coming Soon' },
-        { icon: Shield, label: 'Connected Apps', badge: '0' },
+        { icon: Building2, label: 'Import products', action: () => router.push('/(app)/products/import' as any) },
       ],
     },
   ];

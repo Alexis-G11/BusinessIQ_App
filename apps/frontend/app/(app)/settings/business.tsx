@@ -142,11 +142,11 @@ export default function BusinessSettingsScreen() {
           <Input label="Business email" value={form.email} onChangeText={(value) => update('email', value)} keyboardType="email-address" autoCapitalize="none" />
           <Input label="Tax identifier" value={form.tax_identifier} onChangeText={(value) => update('tax_identifier', value)} />
           <Input label="Fiscal year start" value={form.fiscal_year_start} onChangeText={(value) => update('fiscal_year_start', value)} placeholder="YYYY-MM-DD" hint="Enter the date the financial year begins." />
-          <Input label="Business timezone" value={form.timezone} onChangeText={(value) => update('timezone', value)} placeholder="Africa/Kigali" hint="Use an IANA timezone such as Africa/Kigali." />
+          <Input label="Business timezone" value={form.timezone} onChangeText={(value) => update('timezone', value)} placeholder="e.g. Europe/London" hint="An IANA timezone name, such as Europe/London or America/New_York." />
         </Card>
         <Card>
-          <Text style={styles.cardTitle}>Launch locale</Text>
-          <Text style={styles.help}>Country and currency are {locale?.country === 'RW' && locale.currency === 'rwf' ? 'Rwanda launch settings' : 'set for this business'} and are read-only here to protect existing transaction amounts. A reviewed conversion workflow is required before changing currency.</Text>
+          <Text style={styles.cardTitle}>Country and currency</Text>
+          <Text style={styles.help}>These were chosen when the business was created. They can’t be changed here, because every amount already recorded is in this currency.</Text>
           <Text style={styles.locale}>{locale?.country ?? '—'} · {locale?.currency?.toUpperCase() ?? '—'}</Text>
         </Card>
         <View style={styles.actions}>
