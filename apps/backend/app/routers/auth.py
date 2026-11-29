@@ -445,7 +445,16 @@ async def complete_signup(
             str(payload.user_id),
         )
     except Exception as exc:
-        logger.warning("Could not verify Supabase Auth during account setup: %s", type(exc).__name__)
+        status = getattr(exc, "status", None)
+        code = str(getattr(exc, "code", "") or "")
+        message = str(getattr(exc, "message", "") or exc)[:200]
+        logger.warning("Could not verify Supabase Auth during account setup: %s status=%s code=%s message=%s",
+                       type(exc).__name__, status, code, message)
+        if status == 404 or "not_found" in code or "not found" in message.lower():
+            # The login in the browser belongs to an account that no longer exists.
+            raise HTTPException(status_code=401, detail="Your session has ended. Please sign in again.")
+        if status in (401, 403) or "api key" in message.lower():
+            logger.error("Supabase rejected SUPABASE_SERVICE_ROLE_KEY: check it matches Project Settings → API Keys → Secret keys")
         raise HTTPException(status_code=503, detail="Account setup is temporarily unavailable")
 
     auth_user = auth_response.user

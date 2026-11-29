@@ -92,6 +92,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (isActive()) setState({ session, ...account, loading: false, authError: null });
       return account.step;
     } catch (error) {
+      // The login belongs to an account that no longer exists: sign out cleanly.
+      if ((error as { status?: number }).status === 401) {
+        await authApi.signOut().catch(() => undefined);
+        if (isActive()) setState({ ...SIGNED_OUT, authError: error instanceof Error ? error.message : 'Please sign in again.' });
+        return 'signed_out';
+      }
       if (isActive()) {
         setState({
           ...SIGNED_OUT,
