@@ -9,6 +9,7 @@ import { onDataChanged } from '@/lib/events';
 import type { Product } from '@/types';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
+import { Table, TableHeader, HeaderCell, TableRow, Cell } from '@/components/ui/Table';
 import { Button } from '@/components/ui/Button';
 import { LoadingState, EmptyState, ErrorState } from '@/components/ui/States';
 import { formatCurrency } from '@/lib/format';
@@ -120,43 +121,46 @@ export default function ProductsScreen() {
         </Card>
       ) : (
         <Card padding="md">
-          {/* Table header */}
-          <View style={styles.tableHeader}>
-            <Text style={[styles.tableHeaderText, styles.colName]}>Product</Text>
-            <Text style={[styles.tableHeaderText, styles.colPrice]}>Price</Text>
-            <Text style={[styles.tableHeaderText, styles.colStock]}>Stock</Text>
-            <Text style={[styles.tableHeaderText, styles.colStatus]}>Status</Text>
-          </View>
+          <Table>
+          <TableHeader>
+            <HeaderCell flex={2}>Product</HeaderCell>
+            <HeaderCell flex={1.3} align="right">Price</HeaderCell>
+            <HeaderCell flex={1.2}>Stock</HeaderCell>
+            <HeaderCell flex={0.8}>Status</HeaderCell>
+          </TableHeader>
           {filtered.map((product) => {
             const isLowStock = Number(product.stock_quantity) <= Number(product.reorder_threshold);
             const isOutOfStock = Number(product.stock_quantity) <= 0;
             return (
-              <View key={product.id} style={styles.tableRow}>
-                <View style={styles.colName}>
-                  <Text style={styles.productName} numberOfLines={1}>{product.name}</Text>
-                  {product.sku && <Text style={styles.productSku}>SKU: {product.sku}</Text>}
-                </View>
-                <View style={styles.colPrice}>
-                  <Text style={styles.productPrice}>{formatCurrency(Number(product.selling_price), product.price_currency ?? currentBusiness?.currency, product.price_currency ? cur.exponentOf(product.price_currency) : currencyExponent)}</Text>
-                  <Text style={styles.productCost}>cost: {formatCurrency(Number(product.cost_price), currentBusiness?.currency, currencyExponent)}</Text>
-                </View>
-                <View style={styles.colStock}>
-                  <Text style={styles.stockValue}>{Number(product.stock_quantity)} {product.unit}</Text>
-                  {isLowStock && (
-                    <View style={styles.stockWarning}>
-                      <AlertTriangle size={12} color={isOutOfStock ? colors.danger : colors.warning} />
-                      <Text style={[styles.stockWarningText, { color: isOutOfStock ? colors.danger : colors.warning }]}>
-                        {isOutOfStock ? 'Out' : 'Low'}
-                      </Text>
-                    </View>
-                  )}
-                </View>
-                <View style={styles.colStatus}>
+              <TableRow key={product.id}>
+                <Cell flex={2} phone="title">
+                  <Text style={styles.productName} numberOfLines={2}>{product.name}</Text>
+                  {product.sku ? <Text style={styles.productSku}>SKU: {product.sku}</Text> : null}
+                </Cell>
+                <Cell flex={1.3} align="right" phone="figure">
+                  <Text style={[styles.productPrice, { textAlign: 'right' }]}>{formatCurrency(Number(product.selling_price), product.price_currency ?? currentBusiness?.currency, product.price_currency ? cur.exponentOf(product.price_currency) : currencyExponent)}</Text>
+                  <Text style={[styles.productCost, { textAlign: 'right' }]}>cost {formatCurrency(Number(product.cost_price), currentBusiness?.currency, currencyExponent)}</Text>
+                </Cell>
+                <Cell flex={1.2} phone="meta">
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <Text style={styles.stockValue}>{Number(product.stock_quantity).toLocaleString()} {product.unit}</Text>
+                    {isLowStock && (
+                      <View style={styles.stockWarning}>
+                        <AlertTriangle size={12} color={isOutOfStock ? colors.danger : colors.warning} />
+                        <Text style={[styles.stockWarningText, { color: isOutOfStock ? colors.danger : colors.warning }]}>
+                          {isOutOfStock ? 'Out' : 'Low'}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                </Cell>
+                <Cell flex={0.8} phone="end">
                   <Badge label={product.is_active ? 'Active' : 'Inactive'} tone={product.is_active ? 'success' : 'neutral'} />
-                </View>
-              </View>
+                </Cell>
+              </TableRow>
             );
           })}
+          </Table>
           {hasMore && (
             <Button label="Show more products" variant="ghost" loading={loadingMore} onPress={() => void loadMore()} style={{ marginTop: spacing.md }} />
           )}

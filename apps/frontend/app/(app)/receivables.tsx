@@ -4,8 +4,9 @@ import { useBusiness } from '@/context/BusinessContext';
 import { useInvoices } from '@/hooks/useBusinessData';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
+import { Table, TableHeader, HeaderCell, TableRow, Cell, cellText } from '@/components/ui/Table';
 import { LoadingState, EmptyState } from '@/components/ui/States';
-import { formatCurrency, formatDate } from '@/lib/format';
+import { fitFontSize, formatCurrency, formatDate } from '@/lib/format';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 import { ArrowDownToLine } from 'lucide-react-native';
 
@@ -32,12 +33,12 @@ export default function ReceivablesScreen() {
       <View style={styles.kpiRow}>
         <Card style={styles.kpiCard}>
           <Text style={styles.kpiLabel}>Total Outstanding</Text>
-          <Text style={styles.kpiValue}>{formatCurrency(totalOutstanding, currency, currencyExponent)}</Text>
+          {(v => <Text style={[styles.kpiValue, { fontSize: fitFontSize(v, 22, 14, 15) }]}>{v}</Text>)(formatCurrency(totalOutstanding, currency, currencyExponent))}
           <Text style={styles.kpiMeta}>{outstanding.length} invoices</Text>
         </Card>
         <Card style={styles.kpiCard}>
           <Text style={styles.kpiLabel}>Overdue</Text>
-          <Text style={[styles.kpiValue, { color: colors.danger }]}>{formatCurrency(totalOverdue, currency, currencyExponent)}</Text>
+          {(v => <Text style={[styles.kpiValue, { color: colors.danger }, { fontSize: fitFontSize(v, 22, 14, 15) }]}>{v}</Text>)(formatCurrency(totalOverdue, currency, currencyExponent))}
           <Text style={styles.kpiMeta}>{overdue.length} invoices overdue</Text>
         </Card>
       </View>
@@ -48,26 +49,26 @@ export default function ReceivablesScreen() {
         </Card>
       ) : (
         <Card padding="md">
-          <View style={styles.tableHeader}>
-            <Text style={[styles.tableHeaderText, styles.colCustomer]}>Customer</Text>
-            <Text style={[styles.tableHeaderText, styles.colDue]}>Due Date</Text>
-            <Text style={[styles.tableHeaderText, styles.colOutstanding]}>Outstanding</Text>
-            <Text style={[styles.tableHeaderText, styles.colStatus]}>Status</Text>
-          </View>
+          <Table>
+          <TableHeader>
+            <HeaderCell flex={1.6}>Customer</HeaderCell>
+            <HeaderCell>Due date</HeaderCell>
+            <HeaderCell flex={1.2} align="right">Outstanding</HeaderCell>
+            <HeaderCell>Status</HeaderCell>
+          </TableHeader>
           {outstanding.map((inv) => {
             const isOverdue = new Date(inv.due_date) < new Date();
             const outstandingAmt = Number(inv.total) - Number(inv.paid_amount);
             return (
-              <View key={inv.id} style={styles.tableRow}>
-                <Text style={[styles.colCustomer, styles.cell]} numberOfLines={1}>{inv.contact_name}</Text>
-                <Text style={[styles.colDue, styles.cellMeta, isOverdue && { color: colors.danger }]}>{formatDate(inv.due_date, { month: 'short', day: 'numeric' })}</Text>
-                <Text style={[styles.colOutstanding, styles.cellBold]}>{formatCurrency(outstandingAmt, currency, currencyExponent)}</Text>
-                <View style={styles.colStatus}>
-                  <Badge label={isOverdue ? 'overdue' : inv.status} tone={isOverdue ? 'danger' : 'warning'} />
-                </View>
-              </View>
+              <TableRow key={inv.id}>
+                <Cell flex={1.6} phone="title"><Text style={cellText.main} numberOfLines={2}>{inv.contact_name}</Text></Cell>
+                <Cell phone="meta"><Text style={[cellText.meta, isOverdue && { color: colors.danger }]}>Due {formatDate(inv.due_date, { month: 'short', day: 'numeric' })}</Text></Cell>
+                <Cell flex={1.2} align="right" phone="figure"><Text style={cellText.figure}>{formatCurrency(outstandingAmt, currency, currencyExponent)}</Text></Cell>
+                <Cell phone="end"><Badge label={isOverdue ? 'overdue' : inv.status} tone={isOverdue ? 'danger' : 'warning'} /></Cell>
+              </TableRow>
             );
           })}
+          </Table>
         </Card>
       )}
     </ScrollView>
@@ -80,10 +81,10 @@ const styles = StyleSheet.create({
   header: { marginBottom: spacing.sm } as any,
   pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
   pageSubtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 } as any,
-  kpiRow: { flexDirection: 'row', gap: spacing.md } as any,
-  kpiCard: { flex: 1 } as any,
+  kpiRow: { flexDirection: 'row', gap: spacing.md, flexWrap: 'wrap' } as any,
+  kpiCard: { flexGrow: 1, flexShrink: 1, flexBasis: 220, minWidth: 0 } as any,
   kpiLabel: { fontSize: fontSizes.sm, color: colors.textSecondary, fontWeight: fontWeights.medium } as any,
-  kpiValue: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text, marginTop: spacing.xs } as any,
+  kpiValue: { fontSize: fontSizes.xl, fontWeight: fontWeights.bold, color: colors.text, marginTop: spacing.xs } as any,
   kpiMeta: { fontSize: fontSizes.xs, color: colors.textSecondary, marginTop: 4 } as any,
   tableHeader: { flexDirection: 'row', paddingVertical: spacing.md, paddingHorizontal: spacing.sm, borderBottomWidth: 2, borderBottomColor: colors.border } as any,
   tableHeaderText: { fontSize: fontSizes.xs, fontWeight: fontWeights.semibold, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5 } as any,

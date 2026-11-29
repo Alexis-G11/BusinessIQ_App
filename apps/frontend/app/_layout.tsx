@@ -13,8 +13,10 @@ import {
 } from '@expo-google-fonts/inter';
 import { ActivityIndicator, View } from 'react-native';
 import { colors } from '@/theme';
+import { applyMobileWebFixes } from '@/lib/mobileWeb';
 
 SplashScreen.preventAutoHideAsync();
+applyMobileWebFixes();
 
 export default function RootLayout() {
   useFrameworkReady();

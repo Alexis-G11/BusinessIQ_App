@@ -5,6 +5,7 @@ import { useBusiness } from '@/context/BusinessContext';
 import { useSales } from '@/hooks/useBusinessData';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
+import { Table, TableHeader, HeaderCell, TableRow, Cell, cellText } from '@/components/ui/Table';
 import { Button } from '@/components/ui/Button';
 import { LoadingState, EmptyState, ErrorState } from '@/components/ui/States';
 import { formatCurrency, formatDate } from '@/lib/format';
@@ -76,31 +77,29 @@ export default function SalesScreen() {
         </Card>
       ) : (
         <Card padding="md">
-          <View style={styles.tableHeader}>
-            <Text style={[styles.tableHeaderText, styles.colNum]}>Sale #</Text>
-            <Text style={[styles.tableHeaderText, styles.colCustomer]}>Customer</Text>
-            <Text style={[styles.tableHeaderText, styles.colDate]}>Date</Text>
-            <Text style={[styles.tableHeaderText, styles.colTotal]}>Total</Text>
-            <Text style={[styles.tableHeaderText, styles.colStatus]}>Status</Text>
-          </View>
+          <Table>
+          <TableHeader>
+            <HeaderCell>Sale #</HeaderCell>
+            <HeaderCell flex={1.5}>Customer</HeaderCell>
+            <HeaderCell>Date</HeaderCell>
+            <HeaderCell flex={1.2} align="right">Total</HeaderCell>
+            <HeaderCell>Status</HeaderCell>
+          </TableHeader>
           {filtered.map((sale) => (
-            <TouchableOpacity
-              key={sale.id}
-              style={styles.tableRow}
-              onPress={() => router.push(`/(app)/sales/${sale.id}` as any)}
-            >
-              <Text style={[styles.colNum, styles.cellMono]}>{sale.sale_number}</Text>
-              <Text style={[styles.colCustomer, styles.cell]} numberOfLines={1}>{sale.contact_name ?? 'Walk-in'}</Text>
-              <Text style={[styles.colDate, styles.cellMeta]}>{formatDate(sale.created_at, { month: 'short', day: 'numeric' })}</Text>
-              <Text style={[styles.colTotal, styles.cellBold]}>{formatCurrency(Number(sale.total), currency, currencyExponent)}</Text>
-              <View style={styles.colStatus}>
+            <TableRow key={sale.id} onPress={() => router.push(`/(app)/sales/${sale.id}` as any)}>
+              <Cell phone="meta"><Text style={[cellText.meta, { fontFamily: 'monospace' }]}>{sale.sale_number}</Text></Cell>
+              <Cell flex={1.5} phone="title"><Text style={cellText.main} numberOfLines={2}>{sale.contact_name ?? 'Walk-in'}</Text></Cell>
+              <Cell phone="meta"><Text style={cellText.meta}>{formatDate(sale.created_at, { month: 'short', day: 'numeric' })}</Text></Cell>
+              <Cell flex={1.2} align="right" phone="figure"><Text style={cellText.figure}>{formatCurrency(Number(sale.total), currency, currencyExponent)}</Text></Cell>
+              <Cell phone="end">
                 <Badge
                   label={sale.status}
                   tone={sale.status === 'completed' ? 'success' : sale.status === 'voided' ? 'neutral' : sale.status === 'refunded' ? 'danger' : 'warning'}
                 />
-              </View>
-            </TouchableOpacity>
+              </Cell>
+            </TableRow>
           ))}
+          </Table>
         </Card>
       )}
     </ScrollView>

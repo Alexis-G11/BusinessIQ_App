@@ -5,6 +5,7 @@ import { useBusiness } from '@/context/BusinessContext';
 import { useInvoices } from '@/hooks/useBusinessData';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
+import { Table, TableHeader, HeaderCell, TableRow, Cell, cellText } from '@/components/ui/Table';
 import { Button } from '@/components/ui/Button';
 import { LoadingState, EmptyState } from '@/components/ui/States';
 import { formatCurrency, formatDate } from '@/lib/format';
@@ -50,22 +51,23 @@ export default function InvoicesScreen() {
         </Card>
       ) : (
         <Card padding="md">
-          <View style={styles.tableHeader}>
-            <Text style={[styles.tableHeaderText, styles.colNum]}>Invoice #</Text>
-            <Text style={[styles.tableHeaderText, styles.colCustomer]}>Customer</Text>
-            <Text style={[styles.tableHeaderText, styles.colDate]}>Due Date</Text>
-            <Text style={[styles.tableHeaderText, styles.colTotal]}>Total</Text>
-            <Text style={[styles.tableHeaderText, styles.colStatus]}>Status</Text>
-          </View>
+          <Table>
+          <TableHeader>
+            <HeaderCell>Invoice #</HeaderCell>
+            <HeaderCell flex={1.5}>Customer</HeaderCell>
+            <HeaderCell>Due date</HeaderCell>
+            <HeaderCell flex={1.2} align="right">Total</HeaderCell>
+            <HeaderCell>Status</HeaderCell>
+          </TableHeader>
           {filtered.map((invoice) => {
             const overdue = invoice.status !== 'paid' && new Date(invoice.due_date) < new Date();
             return (
-              <View key={invoice.id} style={styles.tableRow}>
-                <Text style={[styles.colNum, styles.cellMono]}>{invoice.invoice_number}</Text>
-                <Text style={[styles.colCustomer, styles.cell]} numberOfLines={1}>{invoice.contact_name}</Text>
-                <Text style={[styles.colDate, styles.cellMeta]}>{formatDate(invoice.due_date, { month: 'short', day: 'numeric' })}</Text>
-                <Text style={[styles.colTotal, styles.cellBold]}>{formatCurrency(Number(invoice.total), currency, currencyExponent)}</Text>
-                <View style={styles.colStatus}>
+              <TableRow key={invoice.id}>
+                <Cell phone="meta"><Text style={[cellText.meta, { fontFamily: 'monospace' }]}>{invoice.invoice_number}</Text></Cell>
+                <Cell flex={1.5} phone="title"><Text style={cellText.main} numberOfLines={2}>{invoice.contact_name}</Text></Cell>
+                <Cell phone="meta"><Text style={cellText.meta}>Due {formatDate(invoice.due_date, { month: 'short', day: 'numeric' })}</Text></Cell>
+                <Cell flex={1.2} align="right" phone="figure"><Text style={cellText.figure}>{formatCurrency(Number(invoice.total), currency, currencyExponent)}</Text></Cell>
+                <Cell phone="end">
                   <Badge
                     label={overdue && invoice.status !== 'paid' ? 'overdue' : invoice.status}
                     tone={
@@ -75,10 +77,11 @@ export default function InvoicesScreen() {
                       invoice.status === 'sent' ? 'info' : 'neutral'
                     }
                   />
-                </View>
-              </View>
+                </Cell>
+              </TableRow>
             );
           })}
+          </Table>
         </Card>
       )}
     </ScrollView>

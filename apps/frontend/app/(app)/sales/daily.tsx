@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { FilterSelect } from '@/components/ui/FilterSelect';
 import { MoneyInput, parseAmount } from '@/components/ui/MoneyInput';
+import { CurrencySelect } from '@/components/ui/CurrencySelect';
+import { useCurrencies } from '@/hooks/useCurrencies';
 import { backendBookkeepingApi, type DailyTotals, type StockCountPreview, type TotalsMethod } from '@/lib/backend';
 import { moneyToCents } from '@/lib/api';
 import { formatCurrency } from '@/lib/format';
@@ -40,6 +42,9 @@ function dayOptions(count = 45) {
 
 export default function DailyTotalsScreen() {
   const { currentBusiness } = useBusiness();
+  const cur = useCurrencies();
+  const [totalsCurrency, setTotalsCurrency] = useState<string | null>(null);
+  const totalsIn = (totalsCurrency ?? cur.main).toUpperCase();
   const days = useMemo(() => dayOptions(), []);
   const [day, setDay] = useState(days[0].key);
   const [till, setTill] = useState('');
@@ -79,7 +84,7 @@ export default function DailyTotalsScreen() {
     setMessage(null);
     let lines: { method: TotalsMethod; amount_cents: number }[];
     try {
-      lines = METHODS.filter((m) => amounts[m.key].trim() !== '').map((m) => ({ method: m.key, amount_cents: moneyToCents(amounts[m.key], exponent) }));
+      lines = METHODS.filter((m) => amounts[m.key].trim() !== '').map((m) => ({ method: m.key, amount_cents: moneyToCents(amounts[m.key], cur.exponentOf(totalsIn)), currency: totalsIn === cur.main ? null : totalsIn }));
     } catch (e) {
       setMessage({ tone: 'error', text: e instanceof Error ? e.message : 'Check the amounts.' });
       return;
@@ -150,16 +155,24 @@ export default function DailyTotalsScreen() {
           <View style={styles.cell}><FilterSelect label="Day" value={day} options={days} onChange={setDay} minWidth={0} /></View>
           <View style={styles.cell}><Input label="Till or branch (optional)" value={till} onChangeText={setTill} placeholder="e.g. Till 2, Kimironko branch" /></View>
         </View>
+        {cur.multi && (
+          <View style={styles.grid}>
+            <View style={styles.cell}>
+              <CurrencySelect label="These figures are in" value={totalsIn} onChange={setTotalsCurrency} info={cur} minWidth={0} />
+              <Text style={styles.hintText}>Till takes two currencies? Enter each one separately, with the till name plus the currency (e.g. "Till 1 LRD").</Text>
+            </View>
+          </View>
+        )}
         <Text style={styles.section}>Money received, by payment method</Text>
         <View style={styles.grid}>
           {METHODS.map((m) => (
             <View key={m.key} style={styles.cell}>
-              <MoneyInput label={m.label} value={amounts[m.key]} onChangeText={(v) => setAmounts((a) => ({ ...a, [m.key]: v }))} decimals={exponent} currency={currency} />
+              <MoneyInput label={m.label} value={amounts[m.key]} onChangeText={(v) => setAmounts((a) => ({ ...a, [m.key]: v }))} decimals={cur.exponentOf(totalsIn)} currency={totalsIn} />
             </View>
           ))}
           <View style={styles.cell}>
             <Text style={styles.totalLabel}>Total sales for the day</Text>
-            <Text style={styles.totalValue}>{money(Math.round(total * 100))}</Text>
+            <Text style={styles.totalValue}>{formatCurrency(total, totalsIn, cur.exponentOf(totalsIn))}</Text>
           </View>
         </View>
         <Input label="Note (optional)" value={note} onChangeText={setNote} placeholder="e.g. Z-report no. 381" />
@@ -175,19 +188,21 @@ export default function DailyTotalsScreen() {
           <Text style={styles.muted}>Nothing recorded yet.</Text>
         ) : recent.map((r) => (
           <View key={r.id} style={styles.recentRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.recentDay}>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+              <Text style={[styles.recentDay, { flex: 1 }]}>
                 {new Date(`${r.day}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
                 {r.till ? ` · ${r.till}` : ''}
               </Text>
-              <Text style={styles.muted}>
-                {METHODS.filter((m) => r.by_method[m.key]).map((m) => `${m.label} ${money(r.by_method[m.key] as number)}`).join(' · ')}
-              </Text>
+              <Text style={styles.recentTotal}>{money(r.total_cents)}</Text>
+              <TouchableOpacity onPress={() => remove(r)} accessibilityRole="button" accessibilityLabel={`Delete totals for ${r.day}`} style={styles.iconBtn}>
+                <Trash2 size={16} color={colors.textSecondary} />
+              </TouchableOpacity>
             </View>
-            <Text style={styles.recentTotal}>{money(r.total_cents)}</Text>
-            <TouchableOpacity onPress={() => remove(r)} accessibilityRole="button" accessibilityLabel={`Delete totals for ${r.day}`} style={styles.iconBtn}>
-              <Trash2 size={16} color={colors.textSecondary} />
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 2 }}>
+              {METHODS.filter((m) => r.by_method[m.key]).map((m) => (
+                <Text key={m.key} style={styles.muted}>{m.label} {money(r.by_method[m.key] as number)}</Text>
+              ))}
+            </View>
           </View>
         ))}
       </Card>
@@ -243,6 +258,7 @@ function Row({ label, value, strong }: { label: string; value: string; strong?: 
 }
 
 const styles = StyleSheet.create({
+  hintText: { fontSize: fontSizes.xs, color: colors.textSecondary, marginTop: 4 } as any,
   page: { flex: 1, backgroundColor: colors.background } as any,
   content: { padding: spacing.xl, gap: spacing.lg, maxWidth: 960, width: '100%', alignSelf: 'center' } as any,
   title: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text, letterSpacing: -0.5 } as any,
@@ -255,7 +271,7 @@ const styles = StyleSheet.create({
   totalLabel: { fontSize: fontSizes.sm, color: colors.textSecondary, marginBottom: 6 } as any,
   totalValue: { fontSize: 26, fontWeight: fontWeights.bold, color: colors.text, fontVariant: ['tabular-nums'] } as any,
   muted: { fontSize: fontSizes.sm, color: colors.textSecondary } as any,
-  recentRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border } as any,
+  recentRow: { gap: 4, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border } as any,
   recentDay: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.text } as any,
   recentTotal: { fontSize: fontSizes.md, fontWeight: fontWeights.bold, color: colors.text, fontVariant: ['tabular-nums'] } as any,
   iconBtn: { padding: 6 } as any,

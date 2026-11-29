@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { LayoutChangeEvent, Platform, StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Stop, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Rect, Stop, Text as SvgText, TSpan } from 'react-native-svg';
 import { colors, fontSizes, fontWeights } from '@/theme';
 
 export interface Series {
@@ -21,7 +21,10 @@ interface Props {
   formatAxis: (n: number) => string;
 }
 
-const PAD = { top: 10, right: 96, bottom: 22, left: 58 };
+const PAD_WIDE = { top: 10, right: 96, bottom: 22, left: 58 };
+// On phones the series names go in a row above the plot so the plot keeps the width.
+const PAD_NARROW = { top: 30, right: 12, bottom: 22, left: 46 };
+const NARROW = 440;
 const FONT = Platform.OS === 'web' ? 'Inter, system-ui, -apple-system, Segoe UI, sans-serif' : undefined;
 
 function niceMax(value: number): number {
@@ -52,6 +55,8 @@ function tooltipLabel(iso: string, granularity: Props['granularity']) {
  */
 export function TimeSeriesChart({ labels, series, forecast, height: fixedHeight, granularity, formatValue, formatAxis }: Props) {
   const [width, setWidth] = useState(0);
+  const narrow = width > 0 && width < NARROW;
+  const PAD = narrow ? PAD_NARROW : PAD_WIDE;
   const [measuredHeight, setMeasuredHeight] = useState(0);
   const height = fixedHeight ?? measuredHeight;
   const [hover, setHover] = useState<number | null>(null);
@@ -174,7 +179,7 @@ export function TimeSeriesChart({ labels, series, forecast, height: fixedHeight,
           ))}
 
           {/* Direct labels instead of a legend */}
-          {endLabels.map(({ s, y: ly }) => (
+          {!narrow && endLabels.map(({ s, y: ly }) => (
             <G key={`l-${s.key}`}>
               <SvgText x={x(n - 1) + 8} y={ly - 2} fontSize={11} fontFamily={FONT} fontWeight="600" fill={colors.text}>
                 {s.label}
@@ -184,6 +189,17 @@ export function TimeSeriesChart({ labels, series, forecast, height: fixedHeight,
               </SvgText>
             </G>
           ))}
+          {narrow && series.map((s, i) => {
+            const lx = PAD.left + i * Math.max(110, innerW / Math.max(2, series.length + (forecast ? 1 : 0)));
+            return (
+              <G key={`nl-${s.key}`}>
+                <Rect x={lx} y={8} width={8} height={8} rx={2} fill={s.color} />
+                <SvgText x={lx + 13} y={16} fontSize={11} fontFamily={FONT} fontWeight="600" fill={colors.text}>
+                  {s.label} <TSpan fontWeight="400" fill={colors.textSecondary}>{formatAxis(s.values[lastIdx] ?? 0)}</TSpan>
+                </SvgText>
+              </G>
+            );
+          })}
           {forecast && (
             <SvgText x={x(n - 1)} y={PAD.top + 10} fontSize={11} fontFamily={FONT} fill={colors.textSecondary} textAnchor="end">
               Forecast

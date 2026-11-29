@@ -84,7 +84,7 @@ export default function StockAlertsScreen() {
                       <sev.Icon size={16} color={sev.fg} />
                     </View>
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={styles.name} numberOfLines={isPhone ? 2 : 1}>{item.name}</Text>
+                      <Text style={styles.name} numberOfLines={2}>{item.name}</Text>
                       <Text style={styles.meta}>
                         {sev.label}
                         {item.sku ? ` · SKU ${item.sku}` : ''}

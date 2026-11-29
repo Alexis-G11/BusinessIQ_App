@@ -5,7 +5,7 @@ import { usePurchases } from '@/hooks/useBusinessData';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { LoadingState, EmptyState } from '@/components/ui/States';
-import { formatCurrency, formatDate } from '@/lib/format';
+import { fitFontSize, formatCurrency, formatDate } from '@/lib/format';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 import { ArrowUpFromLine } from 'lucide-react-native';
 
@@ -31,12 +31,12 @@ export default function PayablesScreen() {
       <View style={styles.kpiRow}>
         <Card style={styles.kpiCard}>
           <Text style={styles.kpiLabel}>Total Outstanding</Text>
-          <Text style={[styles.kpiValue, { color: colors.danger }]}>{formatCurrency(totalOutstanding, currency, currencyExponent)}</Text>
+          {(v => <Text style={[styles.kpiValue, { color: colors.danger }, { fontSize: fitFontSize(v, 22, 14, 15) }]}>{v}</Text>)(formatCurrency(totalOutstanding, currency, currencyExponent))}
           <Text style={styles.kpiMeta}>{unpaid.length} unpaid purchases</Text>
         </Card>
         <Card style={styles.kpiCard}>
           <Text style={styles.kpiLabel}>Fully Paid</Text>
-          <Text style={[styles.kpiValue, { color: colors.success }]}>{formatCurrency(outstanding.reduce((s, p) => s + Number(p.paid_amount), 0), currency, currencyExponent)}</Text>
+          {(v => <Text style={[styles.kpiValue, { color: colors.success }, { fontSize: fitFontSize(v, 22, 14, 15) }]}>{v}</Text>)(formatCurrency(outstanding.reduce((s, p) => s + Number(p.paid_amount), 0), currency, currencyExponent))}
           <Text style={styles.kpiMeta}>{outstanding.filter((p) => Number(p.paid_amount) >= Number(p.total)).length} purchases</Text>
         </Card>
       </View>
@@ -74,10 +74,10 @@ const styles = StyleSheet.create({
   header: { marginBottom: spacing.sm } as any,
   pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
   pageSubtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 } as any,
-  kpiRow: { flexDirection: 'row', gap: spacing.md } as any,
-  kpiCard: { flex: 1 } as any,
+  kpiRow: { flexDirection: 'row', gap: spacing.md, flexWrap: 'wrap' } as any,
+  kpiCard: { flexGrow: 1, flexShrink: 1, flexBasis: 220, minWidth: 0 } as any,
   kpiLabel: { fontSize: fontSizes.sm, color: colors.textSecondary, fontWeight: fontWeights.medium } as any,
-  kpiValue: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text, marginTop: spacing.xs } as any,
+  kpiValue: { fontSize: fontSizes.xl, fontWeight: fontWeights.bold, color: colors.text, marginTop: spacing.xs } as any,
   kpiMeta: { fontSize: fontSizes.xs, color: colors.textSecondary, marginTop: 4 } as any,
   tableRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border } as any,
   purchaseInfo: { flex: 1 } as any,

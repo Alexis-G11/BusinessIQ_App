@@ -96,7 +96,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: spacing.sm } as any,
   code: { width: 118 } as any,
   input: {
-    flex: 1, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: spacing.md,
+    flex: 1, minWidth: 0, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: spacing.md,
     minHeight: 48, fontSize: fontSizes.md, color: colors.text, backgroundColor: colors.surface, outlineStyle: 'none',
     fontVariant: ['tabular-nums'],
   } as any,

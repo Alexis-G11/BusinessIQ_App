@@ -128,7 +128,7 @@ const styles = StyleSheet.create({
   metricLabel: { fontSize: fontSizes.sm, color: colors.textSecondary, fontWeight: fontWeights.medium } as any,
   metricValue: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
   chartsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md } as any,
-  chartCard: { flex: 1, minWidth: 320 } as any,
+  chartCard: { flexGrow: 1, flexShrink: 1, flexBasis: 320, minWidth: 260 } as any,
   chartTitle: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.text, marginBottom: spacing.md } as any,
   noData: { height: 200, alignItems: 'center', justifyContent: 'center' } as any,
   noDataText: { color: colors.textSecondary, fontSize: fontSizes.sm } as any,

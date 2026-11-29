@@ -7,7 +7,7 @@ import { useInventorySummary, useProducts } from '@/hooks/useBusinessData';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { LoadingState, EmptyState, ErrorState } from '@/components/ui/States';
-import { formatCurrency } from '@/lib/format';
+import { fitFontSize, formatCurrency } from '@/lib/format';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 import { AlertTriangle, Boxes, Search } from 'lucide-react-native';
 
@@ -52,7 +52,7 @@ export default function InventoryScreen() {
       <View style={styles.kpiRow}>
         <Card style={styles.kpiCard}>
           <Text style={styles.kpiLabel}>Inventory Value</Text>
-          <Text style={styles.kpiValue}>{formatCurrency(inventoryValue, currency, currencyExponent)}</Text>
+          {(v => <Text style={[styles.kpiValue, { fontSize: fitFontSize(v, 22, 14, 15) }]}>{v}</Text>)(formatCurrency(inventoryValue, currency, currencyExponent))}
           <Text style={styles.kpiMeta}>{summary?.active_products ?? activeProducts.length} active products · weighted average</Text>
         </Card>
         <Card style={styles.kpiCard}>
@@ -170,9 +170,9 @@ const styles = StyleSheet.create({
   pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
   pageSubtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 } as any,
   kpiRow: { flexDirection: 'row', gap: spacing.md, flexWrap: 'wrap' } as any,
-  kpiCard: { flex: 1, minWidth: 200 } as any,
+  kpiCard: { flexGrow: 1, flexShrink: 1, flexBasis: 220, minWidth: 0 } as any,
   kpiLabel: { fontSize: fontSizes.sm, color: colors.textSecondary, fontWeight: fontWeights.medium } as any,
-  kpiValue: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text, marginTop: spacing.xs } as any,
+  kpiValue: { fontSize: fontSizes.xl, fontWeight: fontWeights.bold, color: colors.text, marginTop: spacing.xs } as any,
   kpiMeta: { fontSize: fontSizes.xs, color: colors.textSecondary, marginTop: 4 } as any,
   tableHeader: { flexDirection: 'row', paddingVertical: spacing.md, paddingHorizontal: spacing.sm, borderBottomWidth: 2, borderBottomColor: colors.border } as any,
   tableHeaderText: { fontSize: fontSizes.xs, fontWeight: fontWeights.semibold, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5 } as any,

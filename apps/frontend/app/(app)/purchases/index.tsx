@@ -6,7 +6,7 @@ import { usePurchases } from '@/hooks/useBusinessData';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { LoadingState, EmptyState, ErrorState } from '@/components/ui/States';
-import { formatCurrency, formatDate } from '@/lib/format';
+import { fitFontSize, formatCurrency, formatDate } from '@/lib/format';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 import { Button } from '@/components/ui/Button';
 import { Truck, Search, Plus } from 'lucide-react-native';
@@ -43,11 +43,11 @@ export default function PurchasesScreen() {
       <View style={styles.kpiRow}>
         <Card style={styles.kpiCard}>
           <Text style={styles.kpiLabel}>Total Purchases</Text>
-          <Text style={styles.kpiValue}>{formatCurrency(totalPurchases, currency, currencyExponent)}</Text>
+          {(v => <Text style={[styles.kpiValue, { fontSize: fitFontSize(v, 22, 14, 15) }]}>{v}</Text>)(formatCurrency(totalPurchases, currency, currencyExponent))}
         </Card>
         <Card style={styles.kpiCard}>
           <Text style={styles.kpiLabel}>Outstanding</Text>
-          <Text style={[styles.kpiValue, { color: colors.danger }]}>{formatCurrency(totalOutstanding, currency, currencyExponent)}</Text>
+          {(v => <Text style={[styles.kpiValue, { color: colors.danger }, { fontSize: fitFontSize(v, 22, 14, 15) }]}>{v}</Text>)(formatCurrency(totalOutstanding, currency, currencyExponent))}
         </Card>
       </View>
 
@@ -92,10 +92,10 @@ const styles = StyleSheet.create({
   header: { marginBottom: spacing.sm } as any,
   pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
   pageSubtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 } as any,
-  kpiRow: { flexDirection: 'row', gap: spacing.md } as any,
-  kpiCard: { flex: 1 } as any,
+  kpiRow: { flexDirection: 'row', gap: spacing.md, flexWrap: 'wrap' } as any,
+  kpiCard: { flexGrow: 1, flexShrink: 1, flexBasis: 220, minWidth: 0 } as any,
   kpiLabel: { fontSize: fontSizes.sm, color: colors.textSecondary, fontWeight: fontWeights.medium } as any,
-  kpiValue: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text, marginTop: spacing.xs } as any,
+  kpiValue: { fontSize: fontSizes.xl, fontWeight: fontWeights.bold, color: colors.text, marginTop: spacing.xs } as any,
   searchRow: { flexDirection: 'row' } as any,
   searchInputWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: spacing.md, minHeight: 48, gap: spacing.sm } as any,
   searchInput: { flex: 1, fontSize: fontSizes.md, color: colors.text, outlineStyle: 'none' } as any,

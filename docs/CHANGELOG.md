@@ -1,5 +1,14 @@
 # BusinessIQ Changelog
 
+## 2026-11-30 — Every screen fits every phone
+
+- **iPhone fixes for the whole site:** text fields use 16 px type on screens up to 1024 px, so iPhone Safari no longer zooms in when you tap a field and leaves the page cut off at the side; the page can never scroll sideways; the viewport is set to the device width (`lib/mobileWeb.ts`).
+- **Lists become cards on phones:** a shared `Table` component (`components/ui/Table.tsx`) shows each row as a card under 760 px: name and amount on the first line, number, date and status on the second. Sales, invoices, receivables and products use it.
+- **Figures are never cut off:** large amounts shrink to fit instead of ending in "…" (`fitFontSize`); money totals on receivables, payables, purchases and inventory take a full row each on phones; dashboard filters, panel headers and summary cards wrap.
+- **Charts:** on phones the revenue chart uses the full width and puts its key above the plot.
+- **Forms:** the phone-number field, import template buttons and daily-totals rows fit narrow screens; product names in alerts and the dashboard use two lines before shortening.
+- Checked on all 41 screens at 320, 375, 390, 414, 430, 768 and 1280 px wide: no cut-off figures, nothing off-screen, no overlaps.
+
 ## 2026-11-30 — Purchases with new products, money written the currency's way
 
 - **Inventory:** card rows up to 900 px wide (phones and tablets); on wide screens "Count stock" is a button in its own column, so stock, value and status no longer run into each other.

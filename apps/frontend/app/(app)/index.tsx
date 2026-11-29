@@ -10,7 +10,7 @@ import { FeedbackPrompt } from '@/components/feedback/FeedbackPrompt';
 import { FilterSelect } from '@/components/ui/FilterSelect';
 import { Button } from '@/components/ui/Button';
 import { ErrorState, LoadingState } from '@/components/ui/States';
-import { formatCompactCurrency, formatCurrency } from '@/lib/format';
+import { fitFontSize, formatCompactCurrency, formatCurrency } from '@/lib/format';
 import { backendAnalyticsApi, type DashboardData, type DashboardQuery, type InsightTone } from '@/lib/backend';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme';
 
@@ -119,10 +119,10 @@ export default function DashboardScreen() {
             </Pressable>
           </View>
         </View>
-        <View style={[styles.filters, narrow && { width: '100%', flexWrap: 'nowrap' }]}>
-          <FilterSelect label="Date range" value={range} options={RANGES} onChange={setRange} minWidth={narrow ? 0 : 160} grow={narrow} />
-          <FilterSelect label="Category" value={categoryId} options={categoryOptions} onChange={setCategoryId} minWidth={narrow ? 0 : 170} grow={narrow} />
-          <FilterSelect label="Show by" value={granularity} options={GRANULARITY} onChange={(g) => setGranularity(g as typeof granularity)} minWidth={narrow ? 0 : 120} grow={narrow} />
+        <View style={[styles.filters, narrow && { width: '100%', flexWrap: 'wrap' }]}>
+          <FilterSelect label="Date range" value={range} options={RANGES} onChange={setRange} minWidth={narrow ? 150 : 160} grow={narrow} />
+          <FilterSelect label="Category" value={categoryId} options={categoryOptions} onChange={setCategoryId} minWidth={narrow ? 150 : 170} grow={narrow} />
+          <FilterSelect label="Show by" value={granularity} options={GRANULARITY} onChange={(g) => setGranularity(g as typeof granularity)} minWidth={narrow ? 120 : 120} grow={narrow} />
         </View>
       </View>
 
@@ -208,7 +208,7 @@ function MoneyByCurrencyPanel({ data, onOpen, narrow }: { data: DashboardData; o
                 {[['Cash', r.cash, r.currency], ['MoMo, bank, card', r.bank, r.currency], ['Total', r.total, r.currency], [`Worth in ${main}`, r.value_in_main, main]].map(([label, n, code]) => (
                   <View key={label as string} style={styles.fxGridCell}>
                     <Text style={styles.fxGridLabel}>{label as string}</Text>
-                    <Text style={[styles.fxGridValue, (n as number) < 0 && { color: colors.danger }]} numberOfLines={1} adjustsFontSizeToFit>{fmt(n as number, code as string)}</Text>
+                    <Text style={[styles.fxGridValue, { fontSize: fitFontSize(fmt(n as number, code as string), 15, 12, 12) }, (n as number) < 0 && { color: colors.danger }]}>{fmt(n as number, code as string)}</Text>
                   </View>
                 ))}
               </View>
@@ -263,7 +263,7 @@ function KpiCard({ label, value, full, change, vs, spark, note, negative, narrow
         <Text style={styles.kpiLabel} numberOfLines={1}>{label}</Text>
         {note && !narrow ? <Text style={styles.kpiNote} numberOfLines={1}>{note}</Text> : null}
       </View>
-      <Text style={[styles.kpiValue, narrow && { fontSize: 22 }, negative && { color: colors.danger }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{value}</Text>
+      <Text style={[styles.kpiValue, { fontSize: narrow ? fitFontSize(value, 22, 9, 15) : fitFontSize(value, 26, 13, 18) }, negative && { color: colors.danger }]}>{value}</Text>
       <View style={[styles.kpiBody, narrow && { flexDirection: 'column', alignItems: 'stretch', gap: 6 }]}>
         <View style={[styles.badge, { backgroundColor: badge.bg }]}>
           <Text style={[styles.badgeText, { color: badge.fg }]} numberOfLines={1}>{deltaText}</Text>
@@ -296,7 +296,7 @@ function TrendPanel({ data, height, money, compact }: { data: DashboardData; hei
       <View style={styles.panelHead}>
         <View style={{ flexShrink: 1 }}>
           <Text style={styles.panelTitle}>{filtered ? 'Revenue and cost of goods' : 'Revenue and costs'}</Text>
-          <Text style={styles.panelMeta} numberOfLines={1}>
+          <Text style={styles.panelMeta} numberOfLines={2}>
             {unit} · revenue {money(data.kpis.revenue)} · costs {money(totalCosts)}
           </Text>
         </View>
@@ -446,7 +446,7 @@ function ProductMatrix({ data, compact, onOpen, narrow }: { data: DashboardData;
             return (
               <View key={p.product_id} style={styles.tr} accessible accessibilityLabel={`${p.name}: ${p.quantity} units, ${compact(p.revenue)}, margin ${p.margin_pct ?? 'unknown'}%, ${p.stock} in stock`}>
                 <View style={{ flex: 3, paddingRight: 8 }}>
-                  <Text style={styles.td} numberOfLines={1}>{p.name}</Text>
+                  <Text style={styles.td} numberOfLines={2}>{p.name}</Text>
                   <Text style={styles.tdSub} numberOfLines={1}>{p.category}</Text>
                 </View>
                 <Text style={[styles.td, styles.num, { flex: 0.8 }]}>{p.quantity.toLocaleString()}</Text>
@@ -671,7 +671,7 @@ const styles = StyleSheet.create({
   badge: { alignSelf: 'flex-start', borderRadius: 6, paddingHorizontal: 7, paddingVertical: 3 } as any,
   badgeText: { fontSize: 12, fontWeight: fontWeights.semibold, fontVariant: ['tabular-nums'] } as any,
 
-  panelHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 12 } as any,
+  panelHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 12, flexWrap: 'wrap' } as any,
   panelTitle: { fontSize: 15, fontWeight: fontWeights.semibold, color: colors.text } as any,
   panelMeta: { fontSize: 12, color: colors.textSecondary, marginTop: 2, fontVariant: ['tabular-nums'] } as any,
   forecastFigure: { fontSize: 18, fontWeight: fontWeights.bold, color: colors.text, fontVariant: ['tabular-nums'] } as any,

@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet, StyleProp, ViewStyle, TextStyle } from 'react-native';
+import { fitFontSize } from '@/lib/format';
 import { colors, spacing, fontSizes, fontWeights, shadows, radius } from '@/theme';
 
 interface KPICardProps {
@@ -17,7 +18,7 @@ export function KPICard({ label, value, delta, icon, style }: KPICardProps) {
         <Text style={styles.label}>{label}</Text>
         {icon && <View style={styles.iconWrap}>{icon}</View>}
       </View>
-      <Text style={[styles.value, value.length > 11 && styles.valueLong]} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
+      <Text style={[styles.value, { fontSize: fitFontSize(value, 28, 9) }]}>{value}</Text>
       {delta && (
         <View style={styles.deltaRow}>
           <Text style={[styles.delta, { color: delta.positive ? colors.success : colors.danger }]}>

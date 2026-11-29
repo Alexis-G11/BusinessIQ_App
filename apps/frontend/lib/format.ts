@@ -78,3 +78,14 @@ export function getDaysBetween(start: string | Date, end: string | Date): number
   const e = typeof end === 'string' ? new Date(end) : end;
   return Math.ceil((e.getTime() - s.getTime()) / 86400000);
 }
+
+/**
+ * Font size that lets a figure fit a narrow card instead of being cut off:
+ * full size up to `fitChars` characters, then smaller in proportion, never
+ * below `min`. Used with wrapping allowed, so a figure is never hidden.
+ */
+export function fitFontSize(text: string, base: number, fitChars: number, min = 15): number {
+  const n = String(text ?? '').length;
+  if (n <= fitChars) return base;
+  return Math.max(min, Math.floor((base * fitChars) / n));
+}

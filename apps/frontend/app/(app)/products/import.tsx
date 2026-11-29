@@ -4,6 +4,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import { FileSpreadsheet, ClipboardPaste, Download, CheckCircle2, AlertTriangle } from 'lucide-react-native';
 import { useBusiness } from '@/context/BusinessContext';
+import { useCurrencies } from '@/hooks/useCurrencies';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { formatCurrency } from '@/lib/format';
@@ -47,6 +48,9 @@ export default function ImportProductsScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ tab?: string }>();
   const { currentBusiness } = useBusiness();
+  const cur = useCurrencies();
+  const [priceCurrency, setPriceCurrency] = useState<string | null>(null);
+  const priceIn = (priceCurrency ?? cur.main).toUpperCase();
   const [tab, setTab] = useState<'file' | 'paste'>(params.tab === 'paste' ? 'paste' : 'file');
   const [stage, setStage] = useState<Stage>('choose');
   const [source, setSource] = useState<ImportSource | null>(null);
@@ -122,6 +126,7 @@ export default function ImportProductsScreen() {
         hasHeader: preview.hasHeader,
         headerRow: preview.headerRow,
         mode,
+        priceCurrency: priceIn === cur.main ? null : priceIn,
         onProgress: setProgress,
         shouldStop: () => stopRef.current,
       });
@@ -298,6 +303,20 @@ export default function ImportProductsScreen() {
             </ScrollView>
           </Card>
 
+          {cur.multi && (
+            <Card>
+              <Text style={styles.cardTitle}>Currency of the prices</Text>
+              <View style={styles.row}>
+                {cur.codes.map((c) => (
+                  <TabButton key={c} active={priceIn === c} label={c === cur.main ? `${c} (main)` : c} onPress={() => setPriceCurrency(c)} />
+                ))}
+              </View>
+              <Text style={styles.note}>
+                Selling prices keep this currency. Cost prices are converted to {cur.main} at today's rate, so profit adds up in one currency.
+              </Text>
+            </Card>
+          )}
+
           <Card>
             <Text style={styles.cardTitle}>If a product already exists</Text>
             <View style={styles.row}>
@@ -471,7 +490,7 @@ const styles = StyleSheet.create({
   cardTitle: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.text, marginBottom: spacing.xs } as any,
   cardText: { fontSize: fontSizes.sm, color: colors.textSecondary, lineHeight: 20, marginBottom: spacing.lg } as any,
   note: { fontSize: fontSizes.xs, color: colors.textSecondary, lineHeight: 18, marginTop: spacing.md } as any,
-  row: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' } as any,
+  row: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap', flexShrink: 1, maxWidth: '100%' } as any,
   pasteBox: {
     minHeight: 180, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: spacing.md,
     fontSize: fontSizes.sm, color: colors.text, marginBottom: spacing.lg, textAlignVertical: 'top', fontVariant: ['tabular-nums'],
