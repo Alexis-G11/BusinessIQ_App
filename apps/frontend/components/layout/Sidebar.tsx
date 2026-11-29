@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { useRouter, usePathname } from 'expo-router';
+import { Logo } from '@/components/brand/Logo';
 import { navSections } from '@/lib/navigation';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 import * as LucideIcons from 'lucide-react-native';
@@ -38,16 +39,12 @@ export function Sidebar({ collapsed, onToggle, onNavigate }: SidebarProps) {
       <View style={styles.header}>
         {!collapsed && (
           <View style={styles.brandRow}>
-            <View style={styles.logo}>
-              <Text style={styles.logoText}>BI</Text>
-            </View>
+            <Logo size={36} />
             <Text style={styles.brandName}>BusinessIQ</Text>
           </View>
         )}
         {collapsed && (
-          <View style={styles.logo}>
-            <Text style={styles.logoText}>BI</Text>
-          </View>
+          <Logo size={36} />
         )}
         <TouchableOpacity onPress={onToggle} style={styles.toggleBtn}>
           {renderIcon(collapsed ? 'ChevronRight' : 'ChevronLeft', 18, colors.textSecondary)}

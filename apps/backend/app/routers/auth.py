@@ -278,6 +278,11 @@ async def _finish_without_phone(db: AsyncSession, user: User) -> None:
     await db.commit()
 
 
+# Append-only history (blocked from UPDATE/DELETE by database triggers). Rows here
+# keep pointing at the old user record, which is then kept as an archived entry.
+_HISTORY_TABLES = {"organization_audit_events", "organization_membership_events"}
+
+
 async def _relink_user_id(db: AsyncSession, user: User, new_user_id: uuid.UUID) -> None:
     references = (await db.execute(_USER_ID_FOREIGN_KEYS)).all()
     preparer = db.get_bind().dialect.identifier_preparer
@@ -303,16 +308,29 @@ async def _relink_user_id(db: AsyncSession, user: User, new_user_id: uuid.UUID) 
     db.add(replacement)
     await db.flush()
 
+    history_refs = 0
     for schema_name, table_name, column_name in references:
         table = f"{preparer.quote_schema(schema_name)}.{preparer.quote(table_name)}"
         column = preparer.quote(column_name)
+        if table_name in _HISTORY_TABLES:
+            history_refs += await db.scalar(
+                text(f"SELECT count(*) FROM {table} WHERE {column} = :old_id"), {"old_id": old_user_id}
+            ) or 0
+            continue
         await db.execute(
             text(f"UPDATE {table} SET {column} = :new_id WHERE {column} = :old_id"),
             {"new_id": new_user_id, "old_id": old_user_id},
         )
 
-    await db.delete(user)
-    await db.flush()
+    if history_refs:
+        # Audit history must not be rewritten: keep the old record (email and phone
+        # already freed above) so past events still show who did them.
+        user.full_name = f"{user.full_name} (previous login)"[:200]
+        user.pending_phone_number = None
+        await db.flush()
+    else:
+        await db.delete(user)
+        await db.flush()
 
 
 @router.post("/signup", status_code=201, dependencies=[Depends(auth_rate_limit)])
@@ -527,8 +545,14 @@ async def onboard(
     if settings.require_phone_verification and not body.phone_number:
         raise HTTPException(status_code=422, detail="A phone number is required")
 
-    if await db.scalar(select(User).where(User.id == payload.user_id)) is not None:
-        raise HTTPException(status_code=409, detail="This account is already set up")
+    existing = await db.scalar(select(User).where(User.id == payload.user_id))
+    if existing is not None:
+        # Already set up (a second press of Continue, or a page left open from an
+        # earlier attempt): nothing to create, so carry on to the next step.
+        if existing.email.lower() != email:
+            raise HTTPException(status_code=403, detail="Account setup is not complete")
+        await _finish_without_phone(db, existing)
+        return _setup_state(existing)
     if await db.scalar(select(User).where(func.lower(User.email) == email)) is not None:
         # An email/password account already exists: completing sign-up links it instead.
         raise HTTPException(status_code=409, detail="An account with this email already exists. Sign in with your password.")

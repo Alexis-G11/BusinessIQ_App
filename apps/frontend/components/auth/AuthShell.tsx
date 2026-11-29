@@ -11,6 +11,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import Svg, { Line, Path, Rect } from 'react-native-svg';
+import { Logo } from '@/components/brand/Logo';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme';
 
 /**
@@ -61,13 +62,7 @@ export function AuthShell({ children }: { children: React.ReactNode }) {
 function Brand({ inverse = false }: { inverse?: boolean }) {
   return (
     <View style={styles.brandRow} accessibilityRole="header">
-      <View style={styles.brandMark}>
-        <Svg width={18} height={18} viewBox="0 0 18 18">
-          <Rect x={1} y={10} width={4} height={7} rx={1} fill={colors.textInverse} />
-          <Rect x={7} y={6} width={4} height={11} rx={1} fill={colors.textInverse} />
-          <Rect x={13} y={1} width={4} height={16} rx={1} fill={colors.live} />
-        </Svg>
-      </View>
+      <Logo size={32} onDark={inverse} />
       <Text style={[styles.brandName, inverse && { color: colors.textInverse }]}>BusinessIQ</Text>
     </View>
   );

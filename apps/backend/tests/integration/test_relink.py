@@ -31,7 +31,12 @@ def test_relink_keeps_phone_and_memberships():
             db.add_all([old, org])
             await db.flush()
             db.add(OrganizationUser(organization_id=org.id, user_id=old.id, is_owner=True))
+            # Locked audit history written by the old login (cannot be updated)
+            from app.services.audit import record_audit_event
+            record_audit_event(db, organization_id=org.id, actor_user_id=old.id, action="organization.created",
+                               target_type="organization", target_id=org.id, details={})
             await db.commit()
+            old_id = old.id
 
             new_id = uuid.uuid4()
             await _relink_user_id(db, old, new_id)
@@ -42,6 +47,40 @@ def test_relink_keeps_phone_and_memberships():
             assert user is not None and user.phone_number == phone
             assert membership.user_id == new_id
             assert await db.scalar(select(User).where(User.phone_number == phone)) is not None
+            # The old record stays as an archive for the audit history, without the email or phone
+            archived = await db.get(User, old_id)
+            assert archived is not None and archived.phone_number is None and archived.email.endswith("@invalid.businessiq.local")
+            from sqlalchemy import text as sql
+            assert await db.scalar(sql("select count(*) from organization_audit_events where actor_user_id = :u"), {"u": old_id}) == 1
+        await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_onboard_twice_carries_on():
+    """Pressing Continue again on "Almost there" finishes setup instead of failing."""
+    async def run():
+        from types import SimpleNamespace
+        from unittest import mock
+        from app.auth import AuthPayload
+        from app.database import AsyncSessionLocal, engine
+        from app.models.role import Role
+        from app.routers import auth as auth_router
+        from app.schemas.auth import OnboardRequest
+
+        async with AsyncSessionLocal() as db:
+            if await db.scalar(__import__("sqlalchemy").select(Role).where(Role.name == "owner")) is None:
+                db.add(Role(name="owner"))
+                await db.commit()
+            user_id = uuid.uuid4()
+            email = f"twice{uuid.uuid4().hex[:8]}@example.com"
+            fake = SimpleNamespace(user=SimpleNamespace(email=email, email_confirmed_at=datetime.now(timezone.utc)))
+            payload = AuthPayload(user_id=user_id, email=email)
+            body = OnboardRequest(full_name="Twice Owner", phone_number=f"+231{uuid.uuid4().int % 10**9:09d}")
+            with mock.patch.object(auth_router.supabase_admin.auth.admin, "get_user_by_id", return_value=fake):
+                first = await auth_router.onboard(body, payload, db)
+                second = await auth_router.onboard(body, payload, db)
+            assert first.needs_onboarding is False and second.needs_onboarding is False
         await engine.dispose()
 
     asyncio.run(run())
