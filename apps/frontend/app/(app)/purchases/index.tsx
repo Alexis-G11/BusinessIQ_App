@@ -33,7 +33,7 @@ export default function PurchasesScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.header}>
-        <View>
+        <View style={{ flexShrink: 1, minWidth: 220 }}>
           <Text style={styles.pageTitle}>Purchases</Text>
           <Text style={styles.pageSubtitle}>{purchases.length} purchase orders · {formatCurrency(totalPurchases, currency, currencyExponent)} total</Text>
         </View>

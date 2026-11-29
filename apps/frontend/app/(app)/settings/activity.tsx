@@ -34,7 +34,7 @@ export default function BusinessActivityScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.header}>
-        <View><Text style={styles.title}>Business activity</Text><Text style={styles.subtitle}>{currentBusiness?.name ?? 'Business workspace'}</Text></View>
+        <View style={{ flexShrink: 1, minWidth: 220 }}><Text style={styles.title}>Business activity</Text><Text style={styles.subtitle}>{currentBusiness?.name ?? 'Business workspace'}</Text></View>
         <TouchableOpacity accessibilityRole="button" onPress={() => void load()}><Text style={styles.refresh}>Refresh</Text></TouchableOpacity>
       </View>
       <Card>
@@ -60,7 +60,7 @@ export default function BusinessActivityScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background } as any,
   content: { padding: spacing.xl, gap: spacing.lg, maxWidth: 760 } as any,
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 },
   title: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text },
   subtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: spacing.xs },
   refresh: { color: colors.blue, fontWeight: fontWeights.semibold },

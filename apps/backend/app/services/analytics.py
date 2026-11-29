@@ -12,23 +12,12 @@ import statistics
 from dataclasses import dataclass
 from datetime import date, timedelta
 
+from app.services.forecasting import Forecast, detect_anomalies, forecast_daily  # noqa: F401  (re-exported)
+
 MIN_FORECAST_DAYS = 14        # history needed before we forecast at all
 MIN_ACTIVE_DAYS = 7           # days with at least one sale
 SEASONAL_DAYS = 28            # history needed to learn weekday patterns
 Z_80 = 1.2816                 # 80% prediction interval
-
-
-@dataclass(frozen=True)
-class Forecast:
-    method: str
-    horizon_days: int
-    points: list[dict]          # {date, value, low, high}
-    total: float
-    total_low: float
-    total_high: float
-    backtest_mae: float | None
-    naive_mae: float | None
-    history_days: int
 
 
 def pct_change(current: float, previous: float) -> float | None:
@@ -71,168 +60,6 @@ def clean_history(values: list[float], start: date | None = None) -> list[float]
                 caps[weekday] = min(global_cap, 3 * same[len(same) // 2])
         return [min(v, caps[(start + timedelta(days=i)).weekday()]) for i, v in enumerate(clean)]
     return [min(v, global_cap) for v in clean]
-
-
-def _weekday_factors(history: list[float], start: date) -> list[float]:
-    """Average level per weekday relative to the overall mean (1.0 = normal day)."""
-    overall = statistics.fmean(history) if history else 0
-    if overall <= 0:
-        return [1.0] * 7
-    buckets: list[list[float]] = [[] for _ in range(7)]
-    for offset, value in enumerate(history):
-        buckets[(start + timedelta(days=offset)).weekday()].append(value)
-    factors = []
-    for values in buckets:
-        factor = (statistics.fmean(values) / overall) if values else 1.0
-        factors.append(min(max(factor, 0.05), 5.0))
-    return factors
-
-
-def _holt(series: list[float], alpha: float, beta: float, phi: float = 0.9):
-    """Damped-trend Holt smoothing. Returns (level, trend, one-step errors)."""
-    level = series[0]
-    trend = (series[min(len(series) - 1, 6)] - series[0]) / max(1, min(len(series) - 1, 6))
-    errors = []
-    for value in series[1:]:
-        predicted = level + phi * trend
-        errors.append(value - predicted)
-        new_level = alpha * value + (1 - alpha) * predicted
-        trend = beta * (new_level - level) + (1 - beta) * phi * trend
-        level = new_level
-    return level, trend, errors
-
-
-def _fit(series: list[float]):
-    best = None
-    for alpha in (0.1, 0.2, 0.3, 0.5, 0.7):
-        for beta in (0.0, 0.05, 0.1, 0.2):
-            level, trend, errors = _holt(series, alpha, beta)
-            sse = sum(e * e for e in errors[3:]) if len(errors) > 3 else sum(e * e for e in errors)
-            if best is None or sse < best[0]:
-                best = (sse, alpha, beta, level, trend, errors)
-    return best
-
-
-def _project(level: float, trend: float, steps: int, phi: float = 0.9) -> list[float]:
-    out = []
-    damp = 0.0
-    for h in range(1, steps + 1):
-        damp += phi ** h
-        out.append(level + damp * trend)
-    return out
-
-
-def forecast_daily(history: list[float], history_start: date, horizon: int = 14) -> Forecast | None:
-    """Forecast daily totals with weekday seasonality and damped trend.
-
-    Returns None when there is not enough history; callers must then show a
-    data-sufficiency message instead of a number.
-    """
-    if len(history) < MIN_FORECAST_DAYS or sum(1 for v in history if v > 0) < MIN_ACTIVE_DAYS:
-        return None
-    history = clean_history(history, history_start)
-
-    seasonal = len(history) >= SEASONAL_DAYS
-    factors = _weekday_factors(history, history_start) if seasonal else [1.0] * 7
-
-    def deseason(values: list[float], start: date) -> list[float]:
-        return [v / factors[(start + timedelta(days=i)).weekday()] for i, v in enumerate(values)]
-
-    def holt_predict(train: list[float], start: date, steps: int):
-        fitted = _fit(deseason(train, start))
-        first = start + timedelta(days=len(train))
-        preds = [max(0.0, v * factors[(first + timedelta(days=i)).weekday()]) for i, v in enumerate(_project(fitted[3], fitted[4], steps))]
-        return preds, fitted[5]
-
-    def weekday_avg_predict(train: list[float], start: date, steps: int):
-        """Average of the same weekday over the last four weeks (robust for steady shops)."""
-        first = start + timedelta(days=len(train))
-        preds = []
-        for i in range(steps):
-            same = [train[len(train) - 7 * w + (i % 7)] for w in range(1, 5) if len(train) - 7 * w + (i % 7) >= 0 and len(train) - 7 * w + (i % 7) < len(train)]
-            preds.append(statistics.fmean(same) if same else statistics.fmean(train[-7:]))
-        return preds, []
-
-    # Backtest: hold out the last 7 days; keep whichever method predicted them best,
-    # and report the seasonal-naive baseline (same day last week) for comparison.
-    backtest_mae = naive_mae = None
-    chosen = "holt"
-    if len(history) >= MIN_FORECAST_DAYS + 7:
-        train, test = history[:-7], history[-7:]
-        holt_preds, _ = holt_predict(train, history_start, 7)
-        holt_mae = statistics.fmean(abs(a - p) for a, p in zip(test, holt_preds))
-        naive_mae = round(statistics.fmean(abs(a - p) for a, p in zip(test, train[-7:])), 2)
-        backtest_mae = round(holt_mae, 2)
-        if seasonal:
-            avg_preds, _ = weekday_avg_predict(train, history_start, 7)
-            avg_mae = statistics.fmean(abs(a - p) for a, p in zip(test, avg_preds))
-            if avg_mae < holt_mae:
-                chosen = "weekday_avg"
-                backtest_mae = round(avg_mae, 2)
-                residual_errors = [a - p for a, p in zip(test, avg_preds)]
-        if naive_mae < backtest_mae:
-            chosen = "last_week"
-            backtest_mae = naive_mae
-            residual_errors = [a - p for a, p in zip(test, train[-7:])]
-
-    if chosen == "holt":
-        base_preds, errors = holt_predict(history, history_start, horizon)
-        sigma = statistics.pstdev(errors[3:]) if len(errors) > 4 else (statistics.pstdev(errors) if len(errors) > 1 else 0.0)
-        method = "Holt damped trend + weekday pattern" if seasonal else "Holt damped trend"
-    elif chosen == "weekday_avg":
-        base_preds, _ = weekday_avg_predict(history, history_start, horizon)
-        sigma = math.sqrt(statistics.fmean(e * e for e in residual_errors))
-        method = "Same-weekday average of the last 4 weeks"
-    else:
-        base_preds = [history[-7 + (i % 7)] for i in range(horizon)]
-        sigma = math.sqrt(statistics.fmean(e * e for e in residual_errors))
-        method = "Same day last week"
-
-    start = history_start + timedelta(days=len(history))
-    points = []
-    for step, value in enumerate(base_preds, start=1):
-        day = start + timedelta(days=step - 1)
-        spread = Z_80 * sigma * math.sqrt(step if chosen == "holt" else 1 + (step - 1) / 7)
-        points.append({
-            "date": day.isoformat(),
-            "value": round(value, 2),
-            "low": round(max(0.0, value - spread), 2),
-            "high": round(value + spread, 2),
-        })
-    total = sum(p["value"] for p in points)
-    # Conservative range for the total: daily errors are treated as fully correlated.
-    return Forecast(
-        method=method,
-        horizon_days=horizon,
-        points=points,
-        total=round(total, 2),
-        total_low=round(sum(p["low"] for p in points), 2),
-        total_high=round(sum(p["high"] for p in points), 2),
-        backtest_mae=backtest_mae,
-        naive_mae=naive_mae,
-        history_days=len(history),
-    )
-
-
-def detect_anomalies(values: list[float], start: date, threshold: float = 3.5) -> list[dict]:
-    """Days far from typical (robust z-score on median absolute deviation)."""
-    active = [v for v in values if v > 0]
-    if len(active) < 10:
-        return []
-    median = statistics.median(values)
-    mad = statistics.median(abs(v - median) for v in values)
-    if mad == 0:
-        return []
-    out = []
-    for i, value in enumerate(values):
-        score = 0.6745 * (value - median) / mad
-        if abs(score) >= threshold:
-            out.append({
-                "date": (start + timedelta(days=i)).isoformat(),
-                "value": round(value, 2),
-                "direction": "high" if score > 0 else "low",
-            })
-    return out
 
 
 def days_of_cover(stock: int, avg_daily_units: float) -> float | None:
@@ -344,10 +171,28 @@ def build_insights(d: dict) -> list[dict]:
             "title": f"Next {fc['horizon_days']} days: about {money(fc['total'])} in revenue",
             "detail": f"Forecast range {money(fc['total_low'])} to {money(fc['total_high'])} (80% likely), from {fc['history_days']} days of history.",
         })
-    for anomaly in (d.get("anomalies") or [])[:2]:
+    def day_name(iso: str) -> str:
+        try:
+            return date.fromisoformat(iso).strftime("%a %d %b").replace(" 0", " ")
+        except ValueError:
+            return iso
+
+    flags = d.get("anomalies") or []
+    gaps = [a for a in flags if a.get("kind") == "no_sales"]
+    if gaps:
+        names = ", ".join(day_name(a["date"]) for a in gaps[-3:])
+        more = f" and {len(gaps) - 3} more" if len(gaps) > 3 else ""
+        insights.append({
+            "tone": "warning",
+            "title": f"No sales recorded on {names}{more}",
+            "detail": "You usually trade on that day. If the shop was open, its sales may not be uploaded yet, so profit and the forecast are understated.",
+        })
+    for anomaly in [a for a in flags if a.get("kind") != "no_sales"][-2:]:
+        expected = anomaly.get("expected")
         insights.append({
             "tone": "neutral",
-            "title": f"Unusually {anomaly['direction']} revenue on {anomaly['date']}",
-            "detail": f"{money(anomaly['value'])} that day — far from your typical daily revenue.",
+            "title": f"Unusually {anomaly['direction']} revenue on {day_name(anomaly['date'])}",
+            "detail": (f"{money(anomaly['value'])}, against about {money(expected)} on a normal day like it."
+                       if expected else f"{money(anomaly['value'])} that day — far from your typical daily revenue."),
         })
     return insights

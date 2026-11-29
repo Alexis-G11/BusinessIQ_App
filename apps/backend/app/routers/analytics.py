@@ -14,7 +14,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import Numeric, and_, case, cast, func, select, text
+from sqlalchemy import Numeric, and_, case, cast, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import AsyncSessionLocal, engine, get_db
@@ -28,12 +28,12 @@ from app.permissions import OrgContext, require_permission
 from app.services.analytics import (
     build_insights,
     days_of_cover,
-    detect_anomalies,
-    forecast_daily,
     pct_change,
     safe_ratio,
     suggested_reorder_quantity,
 )
+
+from app.services.forecasting import detect_anomalies, forecast_daily
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/analytics", tags=["analytics"])
@@ -164,18 +164,27 @@ async def stock_alerts(db: AsyncSession, org_id: uuid.UUID, today: date, limit: 
     """
     window = 30
     since = today - timedelta(days=window - 1)
+    week_since = today - timedelta(days=6)
+    # Sales pace = the faster of the 30-day and the 7-day average, so a product
+    # whose sales are speeding up is warned about in time (stress test:
+    # recall 88% -> 97% at the same precision; docs/ENGINE_AUDIT.md).
     sold = (
-        select(SaleItem.product_id.label("product_id"), func.sum(_signed_qty()).label("units"))
+        select(
+            SaleItem.product_id.label("product_id"),
+            func.sum(_signed_qty()).label("units"),
+            func.sum(case((Sale.sale_date >= week_since, _signed_qty()), else_=0)).label("units7"),
+        )
         .join(Sale, Sale.id == SaleItem.sale_id)
         .where(Sale.organization_id == org_id, _COUNTED, Sale.sale_date >= since)
         .group_by(SaleItem.product_id)
         .subquery()
     )
     units = func.coalesce(sold.c.units, 0)
+    units7 = func.coalesce(sold.c.units7, 0)
 
     low = (
         await db.execute(
-            select(Product, units)
+            select(Product, units, units7)
             .outerjoin(sold, sold.c.product_id == Product.id)
             .where(
                 Product.organization_id == org_id,
@@ -186,32 +195,34 @@ async def stock_alerts(db: AsyncSession, org_id: uuid.UUID, today: date, limit: 
             .limit(limit)
         )
     ).all()
-    low_rows = [p for p, _ in low]
-    low_velocity = {p.id: int(u or 0) for p, u in low}
+    low_rows = [p for p, _, _ in low]
+    low_velocity = {p.id: (int(u or 0), int(u7 or 0)) for p, u, u7 in low}
 
     # Above the reorder level but fewer than 7 days of stock at the current pace:
-    # stock / (units / window) < 7  <=>  stock * window < 7 * units
+    # stock / max(units/30, units7/7) < 7  <=>  stock*30 < 7*units  OR  stock < units7
+    pace = func.greatest(sold.c.units * 1.0 / window, units7 * 1.0 / 7)
     risk_q = (
         await db.execute(
-            select(Product, sold.c.units, func.count().over())
+            select(Product, sold.c.units, units7, func.count().over())
             .join(sold, sold.c.product_id == Product.id)
             .where(
                 Product.organization_id == org_id,
                 Product.is_active.is_(True),
                 Product.stock_quantity > Product.reorder_level,
                 sold.c.units > 0,
-                Product.stock_quantity * window < 7 * sold.c.units,
+                or_(Product.stock_quantity * window < 7 * sold.c.units, Product.stock_quantity < units7),
             )
-            .order_by((Product.stock_quantity * 1.0 / sold.c.units))
+            .order_by(Product.stock_quantity * 1.0 / pace)
             .limit(limit)
         )
     ).all()
-    risk_rows = [p for p, _, _ in risk_q]
-    moving = {p.id: int(u or 0) for p, u, _ in risk_q}
-    risk_total = int(risk_q[0][2]) if risk_q else 0
+    risk_rows = [p for p, _, _, _ in risk_q]
+    moving = {p.id: (int(u or 0), int(u7 or 0)) for p, u, u7, _ in risk_q}
+    risk_total = int(risk_q[0][3]) if risk_q else 0
 
-    def item(product: Product, units_30d: int, severity: str) -> dict:
-        avg = units_30d / window
+    def item(product: Product, units: tuple[int, int], severity: str) -> dict:
+        units_30d, units_7d = units
+        avg = max(units_30d / window, units_7d / 7)
         return {
             "product_id": str(product.id),
             "name": product.name,
@@ -221,6 +232,7 @@ async def stock_alerts(db: AsyncSession, org_id: uuid.UUID, today: date, limit: 
             "stock": int(product.stock_quantity or 0),
             "reorder_level": int(product.reorder_level or 0),
             "units_sold_30d": units_30d,
+            "units_sold_7d": units_7d,
             "avg_daily_units": round(avg, 2),
             "days_of_cover": days_of_cover(int(product.stock_quantity or 0), avg),
             "suggested_reorder": suggested_reorder_quantity(
@@ -233,10 +245,10 @@ async def stock_alerts(db: AsyncSession, org_id: uuid.UUID, today: date, limit: 
     items = []
     for p in low_rows:
         severity = "out_of_stock" if (p.stock_quantity or 0) <= 0 else "low_stock"
-        items.append(item(p, low_velocity.get(p.id, 0), severity))
+        items.append(item(p, low_velocity.get(p.id, (0, 0)), severity))
     risk = []
     for p in risk_rows:
-        entry = item(p, moving.get(p.id, 0), "stockout_risk")
+        entry = item(p, moving.get(p.id, (0, 0)), "stockout_risk")
         if entry["days_of_cover"] is not None and entry["days_of_cover"] < 7:
             risk.append(entry)
     risk.sort(key=lambda e: e["days_of_cover"] or 0)
@@ -455,6 +467,34 @@ async def build_dashboard(*args, **kwargs) -> dict:
         fan.cancel_pending()
 
 
+async def _currency_holdings(db: AsyncSession, org_id: uuid.UUID, today: date) -> list[dict]:
+    """Money held in each of the business's other currencies, with today's rate."""
+    from app.models.currency import BusinessCurrency, ExchangeRate
+    from app.services.currency import holdings
+
+    extra = (await db.execute(select(BusinessCurrency.currency).where(BusinessCurrency.organization_id == org_id))).scalars().all()
+    if not extra:
+        return []
+    held = await holdings(db, org_id)
+    out = []
+    for code in extra:
+        rate = await db.scalar(
+            select(ExchangeRate.rate).where(ExchangeRate.organization_id == org_id, ExchangeRate.currency == code,
+                                            ExchangeRate.effective_on <= today)
+            .order_by(ExchangeRate.effective_on.desc(), ExchangeRate.created_at.desc()).limit(1)
+        )
+        rows = [h for h in held if h["currency"] == code]
+        out.append({
+            "currency": code,
+            "rate": float(rate) if rate is not None else None,
+            "cash_cents": sum(h["foreign_cents"] for h in rows if h["account"] == "cash"),
+            "bank_cents": sum(h["foreign_cents"] for h in rows if h["account"] == "bank"),
+            "book_cash_cents": sum(h["book_main_cents"] for h in rows if h["account"] == "cash"),
+            "book_bank_cents": sum(h["book_main_cents"] for h in rows if h["account"] == "bank"),
+        })
+    return out
+
+
 async def _build_dashboard(
     db: AsyncSession,
     ctx: OrgContext,
@@ -547,6 +587,7 @@ async def _build_dashboard(
     t_lines = fan(lambda s: _line_daily(s, org_id, fetch_from, end, category_id))
     t_cash = fan(lambda s: _cash_daily(s, org_id, start, end))
     t_alerts = fan(lambda s: stock_alerts(s, org_id, today, limit=10))
+    t_currencies = fan(lambda s: _currency_holdings(s, org_id, today))
     t_ctotal = fan(lambda s: s.scalar(select(func.count(Customer.id)).where(Customer.organization_id == org_id)))
     t_bal = fan(lambda s: _balances(s, org_id, today))
     t_customers_row = fan(lambda s: s.execute(
@@ -834,9 +875,12 @@ async def _build_dashboard(
             history = [float(lines.get(history_start + timedelta(days=i), {}).get("revenue", 0)) / 100 for i in range(90)]
         else:
             history = [float(daily.get(history_start + timedelta(days=i), {}).get("revenue", 0)) for i in range(90)]
+        # Today is still being recorded, so the model sees complete days only
+        # (up to yesterday) and the forecast shown starts tomorrow.
+        history = history[:-1]
         first_activity = next((i for i, v in enumerate(history) if v > 0), None)
         if first_activity is not None:
-            fc = forecast_daily(history[first_activity:], history_start + timedelta(days=first_activity), horizon=14)
+            fc = forecast_daily(history[first_activity:], history_start + timedelta(days=first_activity), horizon=14, skip=1)
             if fc is not None:
                 forecast = {
                     "label": "forecast",
@@ -850,11 +894,26 @@ async def _build_dashboard(
                     "backtest_mae": fc.backtest_mae,
                     "naive_mae": fc.naive_mae,
                     "history_days": fc.history_days,
+                    "today_expected": fc.today_expected,
+                    "missing_days": fc.missing_days[-10:],
                 }
                 forecast_note = None
     else:
         forecast_note = "Forecasts appear when the period ends today."
-    anomalies = detect_anomalies([p["revenue"] for p in series], start)
+    # Unusual days: complete days only (today is still being recorded), judged
+    # against what is normal for that weekday and time of month.
+    check = [float(p["revenue"]) for p in series]
+    if end == today:
+        check = check[:-1]
+
+    def _day_revenue(day: date) -> float:
+        if filtered:
+            return float(lines.get(day, {}).get("revenue", 0)) / 100
+        return float(daily.get(day, {}).get("revenue", 0))
+
+    pre_days = (start - history_start).days
+    pre = [_day_revenue(history_start + timedelta(days=i)) for i in range(pre_days)] if pre_days > 0 else []
+    anomalies = detect_anomalies(check, start, history=pre, history_start=history_start if pre else None) if check else []
 
     revenue_f = float(rev)
     cash_now = round(balances["cash"] + balances["bank"], 2)
@@ -933,5 +992,27 @@ async def _build_dashboard(
         "forecast_note": forecast_note,
         "anomalies": anomalies,
     }
+    # Money by currency: the main currency's own cash is what's left after the
+    # other currencies' book value is taken out of the cash and bank accounts.
+    try:
+        held = await t_currencies
+    except Exception:
+        logger.exception("Could not read money held in other currencies")
+        held = []
+    if held:
+        rows = [{
+            "currency": ctx.currency.upper(), "main": True, "rate": 1.0,
+            "cash": round(balances["cash"] - sum(h["book_cash_cents"] for h in held) / 100, 2),
+            "bank": round(balances["bank"] - sum(h["book_bank_cents"] for h in held) / 100, 2),
+        }]
+        for h in held:
+            rows.append({"currency": h["currency"], "main": False, "rate": h["rate"],
+                         "cash": h["cash_cents"] / 100, "bank": h["bank_cents"] / 100})
+        for r in rows:
+            r["total"] = round(r["cash"] + r["bank"], 2)
+            r["value_in_main"] = round(r["total"] * (r["rate"] or 0), 2) if not r["main"] else r["total"]
+        result["money_by_currency"] = rows
+    else:
+        result["money_by_currency"] = []
     result["insights"] = build_insights(result)
     return result

@@ -2,6 +2,7 @@ import React, { useState, useCallback, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TextInput, RefreshControl } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useBusiness } from '@/context/BusinessContext';
+import { useCurrencies } from '@/hooks/useCurrencies';
 import { productFromBackend } from '@/lib/api';
 import { backendProductApi } from '@/lib/backend';
 import { onDataChanged } from '@/lib/events';
@@ -19,6 +20,7 @@ const PAGE = 100;
 export default function ProductsScreen() {
   const router = useRouter();
   const { currentBusiness } = useBusiness();
+  const cur = useCurrencies();
   const currencyExponent = currentBusiness?.currency_exponent ?? 2;
   const [products, setProducts] = useState<Product[]>([]);
   const [total, setTotal] = useState<number | null>(null);
@@ -50,7 +52,7 @@ export default function ProductsScreen() {
     try {
       await Promise.all([
         load(0),
-        backendProductApi.count(currentBusiness.id).then((c) => setTotal(c.count)).catch(() => undefined),
+        backendProductApi.count(currentBusiness.id).then((c) => setTotal(typeof c?.count === "number" ? c.count : null)).catch(() => undefined),
       ]);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load products.');
@@ -85,7 +87,7 @@ export default function ProductsScreen() {
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
     >
       <View style={styles.header}>
-        <View>
+        <View style={{ flexShrink: 1, minWidth: 220 }}>
           <Text style={styles.pageTitle}>Products & Services</Text>
           <Text style={styles.pageSubtitle}>{total === null ? `${products.length} shown` : `${total.toLocaleString()} products`}</Text>
         </View>
@@ -135,7 +137,7 @@ export default function ProductsScreen() {
                   {product.sku && <Text style={styles.productSku}>SKU: {product.sku}</Text>}
                 </View>
                 <View style={styles.colPrice}>
-                  <Text style={styles.productPrice}>{formatCurrency(Number(product.selling_price), currentBusiness?.currency, currencyExponent)}</Text>
+                  <Text style={styles.productPrice}>{formatCurrency(Number(product.selling_price), product.price_currency ?? currentBusiness?.currency, product.price_currency ? cur.exponentOf(product.price_currency) : currencyExponent)}</Text>
                   <Text style={styles.productCost}>cost: {formatCurrency(Number(product.cost_price), currentBusiness?.currency, currencyExponent)}</Text>
                 </View>
                 <View style={styles.colStock}>
@@ -167,7 +169,7 @@ export default function ProductsScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background } as any,
   content: { padding: spacing.xl, gap: spacing.lg } as any,
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' } as any,
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 } as any,
   pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
   pageSubtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 } as any,
   searchRow: { flexDirection: 'row', gap: spacing.md } as any,

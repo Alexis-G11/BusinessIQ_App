@@ -1,5 +1,6 @@
-import React from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput } from 'react-native';
+import { useLayout } from '@/hooks/useLayout';
 import { useRouter } from 'expo-router';
 import { useBusiness } from '@/context/BusinessContext';
 import { useInventorySummary, useProducts } from '@/hooks/useBusinessData';
@@ -8,13 +9,27 @@ import { Badge } from '@/components/ui/Badge';
 import { LoadingState, EmptyState, ErrorState } from '@/components/ui/States';
 import { formatCurrency } from '@/lib/format';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
-import { AlertTriangle, Boxes } from 'lucide-react-native';
+import { AlertTriangle, Boxes, Search } from 'lucide-react-native';
+
+const PAGE = 50;
 
 export default function InventoryScreen() {
   const router = useRouter();
   const { currentBusiness } = useBusiness();
   const { data: products, loading, error } = useProducts();
   const { data: summary, loading: summaryLoading, error: summaryError } = useInventorySummary();
+  const { isPhone } = useLayout();
+  const [query, setQuery] = useState('');
+  const [shown, setShown] = useState(PAGE);
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = q
+      ? products.filter((p) => p.name.toLowerCase().includes(q) || (p.sku ?? '').toLowerCase().includes(q) || (p.barcode ?? '').includes(q))
+      : products;
+    // Problems first: out of stock, then low, then the rest by name.
+    const rank = (p: any) => (Number(p.stock_quantity) <= 0 ? 0 : Number(p.stock_quantity) <= Number(p.reorder_threshold) ? 1 : 2);
+    return [...list].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  }, [products, query]);
 
   if (loading || summaryLoading) return <LoadingState message="Loading inventory..." />;
   if (error || summaryError) return <ErrorState message={error ?? summaryError ?? 'Failed to load inventory.'} />;
@@ -56,36 +71,73 @@ export default function InventoryScreen() {
         </Card>
       ) : (
         <Card padding="md">
-          <View style={styles.tableHeader}>
-            <Text style={[styles.tableHeaderText, styles.colName]}>Product</Text>
-            <Text style={[styles.tableHeaderText, styles.colStock]}>Stock</Text>
-            <Text style={[styles.tableHeaderText, styles.colValue]}>Value</Text>
-            <Text style={[styles.tableHeaderText, styles.colStatus]}>Status</Text>
+          <View style={styles.searchWrap}>
+            <Search size={16} color={colors.textSecondary} />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Search by name, SKU or barcode"
+              placeholderTextColor={colors.textSecondary}
+              value={query}
+              onChangeText={(t) => { setQuery(t); setShown(PAGE); }}
+            />
           </View>
-          {products.map((product) => {
+          {!isPhone && (
+            <View style={styles.tableHeader}>
+              <Text style={[styles.tableHeaderText, styles.colName]}>Product</Text>
+              <Text style={[styles.tableHeaderText, styles.colStock]}>Stock</Text>
+              <Text style={[styles.tableHeaderText, styles.colValue]}>Value</Text>
+              <Text style={[styles.tableHeaderText, styles.colStatus]}>Status</Text>
+            </View>
+          )}
+          {filtered.length === 0 && <Text style={styles.noMatch}>No products match "{query}".</Text>}
+          {filtered.slice(0, shown).map((product) => {
             const isLow = Number(product.stock_quantity) > 0 && Number(product.stock_quantity) <= Number(product.reorder_threshold);
             const isOut = Number(product.stock_quantity) <= 0;
             const value = Number(product.cost_price) * Number(product.stock_quantity);
+            const count = () => router.push({ pathname: '/(app)/inventory-adjustment', params: { productId: product.id } });
+            const warning = (isLow || isOut) && (
+              <View style={styles.stockWarning}>
+                <AlertTriangle size={12} color={isOut ? colors.danger : colors.warning} />
+                <Text style={[styles.stockWarningText, { color: isOut ? colors.danger : colors.warning }]}>{isOut ? 'Out' : 'Low'}</Text>
+              </View>
+            );
+            if (isPhone) {
+              return (
+                <View key={product.id} style={styles.phoneRow}>
+                  <View style={styles.phoneTop}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={styles.productName} numberOfLines={2}>{product.name}</Text>
+                      {product.sku ? <Text style={styles.productSku}>{product.sku}</Text> : null}
+                    </View>
+                    <Text style={styles.phoneValue}>{formatCurrency(value, currency, currencyExponent)}</Text>
+                  </View>
+                  <View style={styles.phoneBottom}>
+                    <Text style={styles.stockValue}>{Number(product.stock_quantity)} {product.unit}</Text>
+                    {warning}
+                    {!product.is_active && <Badge label="Inactive" tone="neutral" />}
+                    <View style={{ flex: 1 }} />
+                    {product.is_active && (
+                      <TouchableOpacity onPress={count} style={styles.countBtn} accessibilityRole="button">
+                        <Text style={styles.countBtnText}>Count stock</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                </View>
+              );
+            }
             return (
               <View key={product.id} style={styles.tableRow}>
                 <View style={styles.colName}>
                   <Text style={styles.productName} numberOfLines={1}>{product.name}</Text>
-                  {product.sku && <Text style={styles.productSku}>{product.sku}</Text>}
+                  {product.sku ? <Text style={styles.productSku}>{product.sku}</Text> : null}
                 </View>
                 <View style={styles.colStock}>
                   <Text style={styles.stockValue}>{Number(product.stock_quantity)} {product.unit}</Text>
+                  {warning}
                   {product.is_active && (
-                    <TouchableOpacity
-                      onPress={() => router.push({ pathname: '/(app)/inventory-adjustment', params: { productId: product.id } })}
-                    >
+                    <TouchableOpacity onPress={count}>
                       <Text style={styles.adjustLink}>Count stock</Text>
                     </TouchableOpacity>
-                  )}
-                  {(isLow || isOut) && (
-                    <View style={styles.stockWarning}>
-                      <AlertTriangle size={12} color={isOut ? colors.danger : colors.warning} />
-                      <Text style={[styles.stockWarningText, { color: isOut ? colors.danger : colors.warning }]}>{isOut ? 'Out' : 'Low'}</Text>
-                    </View>
                   )}
                 </View>
                 <Text style={styles.colValue}>{formatCurrency(value, currency, currencyExponent)}</Text>
@@ -95,6 +147,11 @@ export default function InventoryScreen() {
               </View>
             );
           })}
+          {filtered.length > shown && (
+            <TouchableOpacity onPress={() => setShown(shown + PAGE)} style={styles.moreBtn}>
+              <Text style={styles.moreText}>Show more ({filtered.length - shown} left)</Text>
+            </TouchableOpacity>
+          )}
         </Card>
       )}
     </ScrollView>
@@ -116,7 +173,7 @@ const styles = StyleSheet.create({
   tableHeaderText: { fontSize: fontSizes.xs, fontWeight: fontWeights.semibold, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5 } as any,
   tableRow: { flexDirection: 'row', paddingVertical: spacing.md, paddingHorizontal: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border, alignItems: 'center' } as any,
   colName: { flex: 2 } as any,
-  colStock: { flex: 1.2, flexDirection: 'row', alignItems: 'center', gap: spacing.xs } as any,
+  colStock: { flex: 1.4, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' } as any,
   colValue: { flex: 1, fontSize: fontSizes.sm, fontWeight: fontWeights.semibold, color: colors.text } as any,
   colStatus: { flex: 1, alignItems: 'flex-end' } as any,
   productName: { fontSize: fontSizes.sm, fontWeight: fontWeights.semibold, color: colors.text } as any,
@@ -125,4 +182,15 @@ const styles = StyleSheet.create({
   adjustLink: { fontSize: fontSizes.xs, color: colors.blue, fontWeight: fontWeights.semibold, marginTop: 4 } as any,
   stockWarning: { flexDirection: 'row', alignItems: 'center', gap: 2 } as any,
   stockWarningText: { fontSize: fontSizes.xs, fontWeight: fontWeights.semibold } as any,
+  searchWrap: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: spacing.md, marginBottom: spacing.sm, backgroundColor: colors.surface } as any,
+  searchInput: { flex: 1, paddingVertical: 10, fontSize: fontSizes.md, color: colors.text, outlineStyle: 'none' } as any,
+  noMatch: { padding: spacing.lg, color: colors.textSecondary, fontSize: fontSizes.sm, textAlign: 'center' } as any,
+  phoneRow: { paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border, gap: spacing.sm } as any,
+  phoneTop: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md } as any,
+  phoneValue: { fontSize: fontSizes.sm, fontWeight: fontWeights.semibold, color: colors.text } as any,
+  phoneBottom: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' } as any,
+  countBtn: { borderWidth: 1, borderColor: colors.primary, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 } as any,
+  countBtnText: { fontSize: fontSizes.xs, color: colors.primary, fontWeight: fontWeights.semibold } as any,
+  moreBtn: { paddingVertical: spacing.md, alignItems: 'center' } as any,
+  moreText: { fontSize: fontSizes.sm, color: colors.primary, fontWeight: fontWeights.semibold } as any,
 });

@@ -156,7 +156,7 @@ export default function DashboardScreen() {
           {/* Supporting zone */}
           <View style={[styles.row, { flexWrap: desktop ? 'nowrap' : 'wrap' }, desktop && { height: h.support }]}>
             <View style={[styles.card, desktop ? { flex: 5 } : styles.full]}>
-              <ProductMatrix data={data} compact={compact} onOpen={() => router.push('/(app)/products' as never)} />
+              <ProductMatrix narrow={narrow} data={data} compact={compact} onOpen={() => router.push('/(app)/products' as never)} />
             </View>
             <View style={[styles.card, desktop ? { flex: 3 } : styles.full]}>
               <ExpensePanel data={data} money={money} compact={compact} />
@@ -165,9 +165,78 @@ export default function DashboardScreen() {
               <HealthPanel data={data} compact={compact} onAlerts={() => router.push('/(app)/alerts' as never)} />
             </View>
           </View>
+          {(data.money_by_currency?.length ?? 0) > 0 && (
+            <View style={[styles.card, styles.full]}>
+              <MoneyByCurrencyPanel narrow={narrow} data={data} onOpen={() => router.push('/(app)/settings/currencies' as never)} />
+            </View>
+          )}
         </>
       )}
     </ScrollView>
+  );
+}
+
+/* -------------------------------------------------------- money by currency */
+
+function MoneyByCurrencyPanel({ data, onOpen, narrow }: { data: DashboardData; onOpen: () => void; narrow: boolean }) {
+  const rows = data.money_by_currency ?? [];
+  const main = data.currency.toUpperCase();
+  const fmt = (n: number, code: string) => formatCurrency(n, code, code === main ? data.currency_exponent : 2);
+  const rateText = (r: typeof rows[number]) => {
+    if (r.main || !r.rate) return '';
+    return r.rate >= 1 ? `1 ${r.currency} = ${r.rate.toLocaleString('en-US', { maximumFractionDigits: 4 })} ${main}`
+      : `1 ${main} = ${(1 / r.rate).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${r.currency}`;
+  };
+  return (
+    <>
+      <View style={styles.panelHead}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={styles.panelTitle}>Money by currency</Text>
+          <Text style={styles.panelMeta}>What you hold right now, in each currency · values in {main} at today's rates</Text>
+        </View>
+        <Pressable onPress={onOpen} accessibilityRole="link" hitSlop={8}><Text style={styles.link}>Rates</Text></Pressable>
+      </View>
+      {narrow ? (
+        <View style={{ gap: 10 }}>
+          {rows.map((r) => (
+            <View key={r.currency} style={styles.fxCard}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+                <Text style={styles.fxCode}>{r.currency}{r.main ? ' (main)' : ''}</Text>
+                {!r.main && <Text style={styles.fxRate}>{rateText(r)}</Text>}
+              </View>
+              <View style={styles.fxGrid}>
+                {[['Cash', r.cash, r.currency], ['MoMo, bank, card', r.bank, r.currency], ['Total', r.total, r.currency], [`Worth in ${main}`, r.value_in_main, main]].map(([label, n, code]) => (
+                  <View key={label as string} style={styles.fxGridCell}>
+                    <Text style={styles.fxGridLabel}>{label as string}</Text>
+                    <Text style={[styles.fxGridValue, (n as number) < 0 && { color: colors.danger }]} numberOfLines={1} adjustsFontSizeToFit>{fmt(n as number, code as string)}</Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : (
+      <View style={styles.fxTable}>
+        <View style={[styles.fxRow, styles.fxHeadRow]}>
+          {['Currency', 'Cash', 'MoMo, bank, card', 'Total', `Worth in ${main}`].map((h, i) => (
+            <Text key={h} style={[styles.fxCell, styles.fxHead, i === 0 && styles.fxFirst, i === 0 && { textAlign: 'left' }]}>{h}</Text>
+          ))}
+        </View>
+        {rows.map((r) => (
+          <View key={r.currency} style={styles.fxRow}>
+            <View style={[styles.fxCell, styles.fxFirst]}>
+              <Text style={styles.fxCode}>{r.currency}{r.main ? ' (main)' : ''}</Text>
+              {!r.main && <Text style={styles.fxRate}>{rateText(r)}</Text>}
+            </View>
+            <Text style={[styles.fxCell, styles.fxNum, r.cash < 0 && { color: colors.danger }]}>{fmt(r.cash, r.currency)}</Text>
+            <Text style={[styles.fxCell, styles.fxNum, r.bank < 0 && { color: colors.danger }]}>{fmt(r.bank, r.currency)}</Text>
+            <Text style={[styles.fxCell, styles.fxNum, styles.fxStrong]}>{fmt(r.total, r.currency)}</Text>
+            <Text style={[styles.fxCell, styles.fxNum]}>{fmt(r.value_in_main, main)}</Text>
+          </View>
+        ))}
+      </View>
+      )}
+    </>
   );
 }
 
@@ -327,7 +396,7 @@ function RankingPanel({ data, money, compact, onOpenCategory }: {
 
 /* ---------------------------------------------------------- Product matrix */
 
-function ProductMatrix({ data, compact, onOpen }: { data: DashboardData; compact: (n: number) => string; onOpen: () => void }) {
+function ProductMatrix({ data, compact, onOpen, narrow }: { data: DashboardData; compact: (n: number) => string; onOpen: () => void; narrow?: boolean }) {
   const rows = data.top_products;
   const max = Math.max(1, ...rows.map((r) => r.revenue));
   return (
@@ -341,6 +410,27 @@ function ProductMatrix({ data, compact, onOpen }: { data: DashboardData; compact
       </View>
       {rows.length === 0 ? (
         <Text style={styles.empty}>No products sold in this period.</Text>
+      ) : narrow ? (
+        <View>
+          {rows.map((p) => {
+            const cover = p.days_of_cover === null ? '' : p.days_of_cover > 99 ? ', 99+ days left' : `, ${Math.round(p.days_of_cover)} days left`;
+            return (
+              <View key={p.product_id} style={styles.pmRow}>
+                <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.td} numberOfLines={2}>{p.name}</Text>
+                    <Text style={styles.tdSub} numberOfLines={1}>{p.category}</Text>
+                  </View>
+                  <Text style={[styles.td, { fontWeight: fontWeights.semibold, fontVariant: ['tabular-nums'] }]}>{compact(p.revenue)}</Text>
+                </View>
+                <View style={[styles.pmBar, { width: `${(p.revenue / max) * 100}%` }]} />
+                <Text style={[styles.tdSub, { marginTop: 4 }, p.low_stock && { color: colors.warning, fontWeight: fontWeights.semibold }]}>
+                  {p.quantity.toLocaleString()} sold · margin {p.margin_pct === null ? '—' : `${p.margin_pct.toFixed(1)}%`} · {p.stock.toLocaleString()} in stock{cover}
+                </Text>
+              </View>
+            );
+          })}
+        </View>
       ) : (
         <ScrollView style={{ flex: 1 }} horizontal={false}>
           <View style={[styles.tr, styles.thRow]}>
@@ -536,6 +626,23 @@ function GettingStarted({ onGo }: { onGo: (path: string) => void }) {
 /* ------------------------------------------------------------------ styles */
 
 const styles = StyleSheet.create({
+  fxCard: { borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 12, gap: 8 } as any,
+  fxGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 } as any,
+  fxGridCell: { flexBasis: '46%', flexGrow: 1, minWidth: 0 } as any,
+  fxGridLabel: { fontSize: fontSizes.xs, color: colors.textSecondary } as any,
+  fxGridValue: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.text, fontVariant: ['tabular-nums'] } as any,
+  pmBar: { height: 4, borderRadius: 2, backgroundColor: colors.primary, opacity: 0.35, marginTop: 6 } as any,
+  pmRow: { paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border } as any,
+  fxTable: { marginTop: 8 },
+  fxRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: colors.gridline, paddingVertical: 8 },
+  fxHeadRow: { paddingVertical: 6 },
+  fxCell: { flex: 1, fontSize: fontSizes.sm, color: colors.text, paddingHorizontal: 6 } as any,
+  fxFirst: { flex: 1.3 } as any,
+  fxHead: { fontSize: fontSizes.xs, color: colors.textSecondary, fontWeight: fontWeights.medium, textAlign: 'right' } as any,
+  fxNum: { textAlign: 'right', fontVariant: ['tabular-nums'] } as any,
+  fxStrong: { fontWeight: fontWeights.semibold } as any,
+  fxCode: { fontSize: fontSizes.sm, fontWeight: fontWeights.semibold, color: colors.text },
+  fxRate: { fontSize: fontSizes.xs, color: colors.textSecondary, marginTop: 2 },
   page: { flex: 1, backgroundColor: colors.background } as any,
   content: { gap: GAP, maxWidth: 1600, width: '100%', alignSelf: 'center' } as any,
   header: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 } as any,

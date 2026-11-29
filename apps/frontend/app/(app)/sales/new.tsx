@@ -12,13 +12,21 @@ import { moneyToCents, productFromBackend, saleApi } from '@/lib/api';
 import { backendProductApi, createIdempotencyKey } from '@/lib/backend';
 import { QuickAddProductModal } from '@/components/products/ScanHelpers';
 import { Search, Plus, Minus, Trash2, ShoppingCart } from 'lucide-react-native';
+import { CurrencySelect } from '@/components/ui/CurrencySelect';
+import { FilterSelect } from '@/components/ui/FilterSelect';
+import { useCurrencies } from '@/hooks/useCurrencies';
 
 interface CartItem {
   productId: string;
   name: string;
   price: number;
+  priceCurrency: string | null; // the product's own price currency (null = main)
   quantity: number;
 }
+
+type Method = 'cash' | 'card' | 'bank' | 'mobile_money';
+interface PayLine { method: Method; currency: string; amount: string }
+const METHOD_LABEL: Record<Method, string> = { cash: 'Cash', card: 'Card', bank: 'Bank', mobile_money: 'Mobile money' };
 
 export default function NewSaleScreen() {
   const { invoice } = useLocalSearchParams<{ invoice?: string }>();
@@ -30,7 +38,11 @@ export default function NewSaleScreen() {
   const [quickAddCode, setQuickAddCode] = useState<string | null>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [customerId, setCustomerId] = useState<string>('');
-  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card' | 'bank' | 'mobile_money'>('cash');
+  const [paymentMethod, setPaymentMethod] = useState<Method>('cash');
+  const cur = useCurrencies();
+  const [receiptCurrency, setReceiptCurrency] = useState<string | null>(null);
+  const [payCurrency, setPayCurrency] = useState<string | null>(null);
+  const [extraPays, setExtraPays] = useState<PayLine[]>([]);
   const [discount, setDiscount] = useState('');
   const [paidAmount, setPaidAmount] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -65,7 +77,7 @@ export default function NewSaleScreen() {
   );
   const filteredProducts = search.trim().length >= 2 && remote?.q === search.trim() ? remote.items : localMatches;
 
-  const addToCart = (productId: string, name: string, price: number) => {
+  const addToCart = (productId: string, name: string, price: number, priceCurrency: string | null = null) => {
     setCart((prev) => {
       const existing = prev.find((item) => item.productId === productId);
       if (existing) {
@@ -73,7 +85,7 @@ export default function NewSaleScreen() {
           item.productId === productId ? { ...item, quantity: item.quantity + 1 } : item
         );
       }
-      return [...prev, { productId, name, price, quantity: 1 }];
+      return [...prev, { productId, name, price, priceCurrency, quantity: 1 }];
     });
   };
 
@@ -110,15 +122,17 @@ export default function NewSaleScreen() {
       setQuickAddCode(code);
       return;
     }
-    addToCart(match.id, match.name, Number(match.selling_price));
+    addToCart(match.id, match.name, Number(match.selling_price), match.price_currency ?? null);
     setSearch('');
     setError(null);
   };
 
-  const subtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const currency = currentBusiness?.currency ?? 'USD';
-  const currencyExponent = currentBusiness?.currency_exponent ?? 2;
-  const quoteKey = `${currentBusiness?.id ?? ''}:${JSON.stringify(cart.map(({ productId, quantity }) => [productId, quantity]))}:${discount}`;
+  const currency = (receiptCurrency ?? cur.main).toUpperCase();      // the receipt's currency
+  const currencyExponent = cur.exponentOf(currency);
+  const payIn = (payCurrency ?? currency).toUpperCase();
+  const inReceipt = (amount: number, from: string | null) => cur.convert(amount, (from ?? cur.main).toUpperCase(), currency);
+  const subtotal = cart.reduce((sum, item) => sum + inReceipt(item.price, item.priceCurrency) * item.quantity, 0);
+  const quoteKey = `${currentBusiness?.id ?? ''}:${currency}:${JSON.stringify(cart.map(({ productId, quantity }) => [productId, quantity]))}:${discount}`;
   const quote = quoteState?.key === quoteKey ? quoteState.quote ?? null : null;
   const quoteError = quoteState?.key === quoteKey ? quoteState.error ?? null : null;
   const quoteLoading = Boolean(currentBusiness && cart.length > 0 && !quote && !quoteError);
@@ -130,7 +144,8 @@ export default function NewSaleScreen() {
       try {
         const result = await saleApi.quote(currentBusiness.id, {
           items: cart.map((item) => ({ product_id: item.productId, quantity: item.quantity })),
-          discount_cents: moneyToCents(discount, currentBusiness.currency_exponent),
+          discount_cents: moneyToCents(discount, currencyExponent),
+          currency: currency === cur.main ? null : currency,
         });
         if (active) setQuoteState({ key: quoteKey, quote: result });
       } catch (e) {
@@ -144,7 +159,14 @@ export default function NewSaleScreen() {
     };
     void requestQuote();
     return () => { active = false; };
-  }, [currentBusiness, cart, discount, quoteKey]);
+  }, [currentBusiness, cart, discount, quoteKey, currency]);
+
+  // Payments may be in any of the business's currencies: what's still owed, in the receipt's currency.
+  const paidInReceipt = (amountText: string, code: string) => inReceipt(Number(amountText.replace(/,/g, '')) || 0, code);
+  const extraPaid = extraPays.reduce((sum, p) => sum + paidInReceipt(p.amount, p.currency), 0);
+  const totalReceipt = quote ? quote.total_cents / 100 : 0;
+  const owedAfterExtras = Math.max(0, totalReceipt - extraPaid);
+  const suggested = cur.convert(owedAfterExtras, currency, payIn);
 
   const handleCompleteSale = async () => {
     if (!currentBusiness) return;
@@ -160,18 +182,29 @@ export default function NewSaleScreen() {
     setError(null);
 
     try {
-      const paidCents = paidAmount.trim()
-        ? moneyToCents(paidAmount, currentBusiness.currency_exponent)
-        : quote.total_cents;
-      if (paidCents > quote.total_cents) throw new Error('Amount paid cannot exceed the sale total.');
-      if (paidCents < quote.total_cents && !customerId) {
+      const payExp = cur.exponentOf(payIn);
+      const round = (n: number, exp: number) => (exp === 0 ? Math.round(n) : Math.round(n * 100) / 100);
+      const mainPayCents = paidAmount.trim()
+        ? moneyToCents(paidAmount, payExp)
+        : moneyToCents(String(round(suggested, payExp)), payExp);
+      const payments = [
+        ...(mainPayCents > 0 ? [{ method: paymentMethod, amount_cents: mainPayCents, currency: payIn === cur.main ? null : payIn }] : []),
+        ...extraPays.filter((p) => Number(p.amount.replace(/,/g, '')) > 0).map((p) => ({
+          method: p.method, amount_cents: moneyToCents(p.amount, cur.exponentOf(p.currency)), currency: p.currency === cur.main ? null : p.currency,
+        })),
+      ];
+      const paidInTotal = payments.reduce((sum, p) => sum + inReceipt(p.amount_cents / 100, p.currency ?? null), 0);
+      const slack = Math.max(0.02, payments.length * (currencyExponent === 0 ? 1 : 0.01) * 2);
+      if (paidInTotal > totalReceipt + slack) throw new Error('The payments add up to more than the sale total. Give the change and enter only what was kept.');
+      if (paidInTotal < totalReceipt - slack && !customerId) {
         throw new Error('Select a customer when the sale is not paid in full.');
       }
       const request = {
         customer_id: customerId || null,
         discount_cents: quote.discount_cents,
         items: cart.map((item) => ({ product_id: item.productId, quantity: item.quantity })),
-        payments: paidCents > 0 ? [{ method: paymentMethod, amount_cents: paidCents }] : [],
+        payments,
+        currency: currency === cur.main ? null : currency,
       };
       const fingerprint = JSON.stringify(request);
       if (submittedRequest.current?.fingerprint !== fingerprint) {
@@ -181,7 +214,7 @@ export default function NewSaleScreen() {
 
       Alert.alert(
         'Sale Complete',
-        `Sale ${sale.reference ?? ''} recorded successfully. Total: ${formatCurrency(sale.total_cents / 100, currency, currencyExponent)}`,
+        `Sale ${sale.reference ?? ''} recorded successfully. Total: ${formatCurrency(totalReceipt, currency, currencyExponent)}`,
       );
       router.replace('/(app)/sales');
     } catch (e) {
@@ -236,13 +269,13 @@ export default function NewSaleScreen() {
                 <TouchableOpacity
                   key={product.id}
                   style={styles.productItem}
-                  onPress={() => addToCart(product.id, product.name, Number(product.selling_price))}
+                  onPress={() => addToCart(product.id, product.name, Number(product.selling_price), product.price_currency ?? null)}
                 >
                   <View style={styles.productItemInfo}>
                     <Text style={styles.productItemName}>{product.name}</Text>
                     <Text style={styles.productItemStock}>Stock: {Number(product.stock_quantity)} {product.unit}</Text>
                   </View>
-                  <Text style={styles.productItemPrice}>{formatCurrency(Number(product.selling_price), currency, currencyExponent)}</Text>
+                  <Text style={styles.productItemPrice}>{formatCurrency(Number(product.selling_price), (product.price_currency ?? cur.main).toUpperCase(), cur.exponentOf(product.price_currency ?? cur.main))}</Text>
                 </TouchableOpacity>
               ))
             )}
@@ -251,7 +284,10 @@ export default function NewSaleScreen() {
 
         {/* Cart panel */}
         <View style={styles.cartPanel}>
-          <Text style={styles.cartTitle}>Cart</Text>
+          <View style={styles.cartHead}>
+            <Text style={styles.cartTitle}>Cart</Text>
+            <CurrencySelect label="Receipt in" value={currency} onChange={(c) => { setReceiptCurrency(c); setPayCurrency(null); setPaidAmount(''); }} info={cur} />
+          </View>
           {cart.length === 0 ? (
             <View style={styles.emptyCart}>
               <ShoppingCart size={32} color={colors.textSecondary} />
@@ -263,7 +299,7 @@ export default function NewSaleScreen() {
                 <View key={item.productId} style={styles.cartItem}>
                   <View style={styles.cartItemInfo}>
                     <Text style={styles.cartItemName} numberOfLines={1}>{item.name}</Text>
-                    <Text style={styles.cartItemPrice}>{formatCurrency(item.price, currency, currencyExponent)}</Text>
+                    <Text style={styles.cartItemPrice}>{formatCurrency(inReceipt(item.price, item.priceCurrency), currency, currencyExponent)}</Text>
                   </View>
                   <View style={styles.cartItemControls}>
                     <TouchableOpacity onPress={() => updateQuantity(item.productId, -1)} style={styles.qtyBtn}>
@@ -286,7 +322,7 @@ export default function NewSaleScreen() {
             <View style={styles.cartSummary}>
               <View style={styles.summaryRow}>
                 <Text style={styles.summaryLabel}>Subtotal</Text>
-                <Text style={styles.summaryValue}>{formatCurrency(subtotal, currency, currencyExponent)}</Text>
+                <Text style={styles.summaryValue}>{formatCurrency(quote ? quote.subtotal_cents / 100 : subtotal, currency, currencyExponent)}</Text>
               </View>
               <Input label="Discount" value={discount} onChangeText={setDiscount} placeholder={currencyExponent === 0 ? '0' : '0.00'} keyboardType="numeric" hint={`In ${currency}`} />
               <View style={styles.summaryRow}>
@@ -299,6 +335,12 @@ export default function NewSaleScreen() {
                   {quoteLoading ? 'Calculating…' : quote ? formatCurrency(quote.total_cents / 100, currency, currencyExponent) : '—'}
                 </Text>
               </View>
+
+              {cur.multi && quote && (
+                <Text style={styles.altTotal}>
+                  {cur.codes.filter((c) => c !== currency).map((c) => `≈ ${formatCurrency(cur.convert(totalReceipt, currency, c), c, cur.exponentOf(c))}`).join('   ')}
+                </Text>
+              )}
 
               <Text style={styles.label}>Customer (optional)</Text>
               <View style={styles.customerSelect}>
@@ -332,14 +374,45 @@ export default function NewSaleScreen() {
                 ))}
               </View>
 
-              <Input
-                label="Amount Paid"
-                value={paidAmount}
-                onChangeText={setPaidAmount}
-                placeholder={quote ? (quote.total_cents / 100).toFixed(currencyExponent) : currencyExponent === 0 ? '0' : '0.00'}
-                keyboardType="numeric"
-                hint={`Leave empty for full payment in ${currency}`}
-              />
+              <View style={styles.payRow}>
+                <View style={{ flex: 1, minWidth: 160 }}>
+                  <Input
+                    label="Amount Paid"
+                    value={paidAmount}
+                    onChangeText={setPaidAmount}
+                    placeholder={quote ? suggested.toFixed(cur.exponentOf(payIn) === 0 ? 0 : 2) : '0.00'}
+                    keyboardType="numeric"
+                    hint={`Leave empty to pay the rest in ${payIn}`}
+                  />
+                </View>
+                <CurrencySelect label="Paid in" value={payIn} onChange={(c) => { setPayCurrency(c); setPaidAmount(''); }} info={cur} minWidth={110} />
+              </View>
+
+              {extraPays.map((p, i) => (
+                <View key={i} style={styles.payRow}>
+                  <View style={{ flex: 1, minWidth: 120 }}>
+                    <Input label={`Also paid (${i + 2})`} value={p.amount} keyboardType="numeric" placeholder="0.00"
+                      onChangeText={(v) => setExtraPays((list) => list.map((x, j) => (j === i ? { ...x, amount: v } : x)))} />
+                  </View>
+                  <CurrencySelect label="In" value={p.currency} info={cur} minWidth={100}
+                    onChange={(c) => setExtraPays((list) => list.map((x, j) => (j === i ? { ...x, currency: c } : x)))} />
+                  <FilterSelect label="By" value={p.method} minWidth={130}
+                    options={(Object.keys(METHOD_LABEL) as Method[]).map((m) => ({ key: m, label: METHOD_LABEL[m] }))}
+                    onChange={(m) => setExtraPays((list) => list.map((x, j) => (j === i ? { ...x, method: m as Method } : x)))} />
+                  <TouchableOpacity onPress={() => setExtraPays((list) => list.filter((_, j) => j !== i))} style={styles.removeBtn} accessibilityLabel="Remove this payment">
+                    <Trash2 size={16} color={colors.danger} />
+                  </TouchableOpacity>
+                </View>
+              ))}
+              {extraPays.length < 2 && (
+                <TouchableOpacity onPress={() => setExtraPays((list) => [...list, { method: 'cash', currency: cur.codes.find((c) => c !== payIn) ?? cur.main, amount: '' }])}
+                  style={styles.splitBtn} accessibilityRole="button">
+                  <Text style={styles.splitText}>+ Split the payment{cur.multi ? ' (another currency or method)' : ''}</Text>
+                </TouchableOpacity>
+              )}
+              {extraPays.length > 0 && quote && (
+                <Text style={styles.altTotal}>Rest to pay in {payIn}: {formatCurrency(suggested, payIn, cur.exponentOf(payIn))}</Text>
+              )}
 
               <Button label="Complete Sale" onPress={handleCompleteSale} loading={submitting} disabled={quoteLoading || !quote} fullWidth size="lg" />
             </View>
@@ -353,7 +426,7 @@ export default function NewSaleScreen() {
           business={currentBusiness}
           onClose={() => setQuickAddCode(null)}
           onCreated={(p) => {
-            addToCart(p.id, p.name, Number(p.selling_price));
+            addToCart(p.id, p.name, Number(p.selling_price), p.price_currency ?? null);
             setQuickAddCode(null);
           }}
         />
@@ -370,9 +443,9 @@ const styles = StyleSheet.create({
   pageSubtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 } as any,
   errorBox: { backgroundColor: colors.dangerBg, borderRadius: 8, padding: spacing.md } as any,
   errorText: { color: colors.danger, fontSize: fontSizes.sm } as any,
-  mainRow: { flexDirection: 'row', gap: spacing.lg } as any,
-  productPanel: { flex: 1, minWidth: 300 } as any,
-  cartPanel: { flex: 1, minWidth: 320, maxWidth: 480 } as any,
+  mainRow: { flexDirection: 'row', gap: spacing.lg, flexWrap: 'wrap', alignItems: 'flex-start' } as any,
+  productPanel: { flexGrow: 1, flexShrink: 1, flexBasis: 300, minWidth: 260 } as any,
+  cartPanel: { flexGrow: 1, flexShrink: 1, flexBasis: 320, minWidth: 260, maxWidth: 520 } as any,
   searchInputWrap: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: spacing.md, minHeight: 48, gap: spacing.sm, marginBottom: spacing.md } as any,
   searchInput: { flex: 1, fontSize: fontSizes.md, color: colors.text, outlineStyle: 'none' } as any,
   productList: { maxHeight: 400 } as any,
@@ -383,6 +456,11 @@ const styles = StyleSheet.create({
   productItemPrice: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.blue } as any,
   emptyText: { color: colors.textSecondary, fontSize: fontSizes.sm, padding: spacing.xl, textAlign: 'center' } as any,
   cartTitle: { fontSize: fontSizes.lg, fontWeight: fontWeights.semibold, color: colors.text, marginBottom: spacing.md } as any,
+  cartHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: spacing.md, flexWrap: 'wrap' } as any,
+  altTotal: { fontSize: fontSizes.sm, color: colors.textSecondary, textAlign: 'right' } as any,
+  payRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, flexWrap: 'wrap' } as any,
+  splitBtn: { paddingVertical: spacing.sm, minHeight: 44, justifyContent: 'center' } as any,
+  splitText: { fontSize: fontSizes.sm, color: colors.primary, fontWeight: fontWeights.semibold } as any,
   emptyCart: { padding: spacing.xl, alignItems: 'center', gap: spacing.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 10 } as any,
   emptyCartText: { fontSize: fontSizes.sm, color: colors.textSecondary, textAlign: 'center' } as any,
   cartItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border } as any,

@@ -84,7 +84,7 @@ export default function TeamScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
       <View style={styles.header}>
-        <View>
+        <View style={{ flexShrink: 1, minWidth: 220 }}>
           <Text style={styles.pageTitle}>Team & Permissions</Text>
           <Text style={styles.pageSubtitle}>{memberList.length} member{memberList.length !== 1 ? 's' : ''} in {currentBusiness.name}</Text>
         </View>
@@ -170,7 +170,7 @@ export default function TeamScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background } as any,
   content: { padding: spacing.xl, gap: spacing.lg, maxWidth: 720 } as any,
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' } as any,
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 } as any,
   pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
   pageSubtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 } as any,
   memberRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border } as any,

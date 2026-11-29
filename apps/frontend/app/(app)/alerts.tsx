@@ -10,6 +10,7 @@ import { ErrorState, LoadingState } from '@/components/ui/States';
 import { formatCurrency } from '@/lib/format';
 import type { StockAlertItem } from '@/lib/backend';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme';
+import { useLayout } from '@/hooks/useLayout';
 
 type Filter = 'all' | StockAlertItem['severity'];
 
@@ -21,6 +22,7 @@ const SEVERITY = {
 
 export default function StockAlertsScreen() {
   const router = useRouter();
+  const { isPhone } = useLayout();
   const { currentBusiness } = useBusiness();
   const { data, loading, error, refresh } = useStockAlerts(300);
   const [filter, setFilter] = useState<Filter>('all');
@@ -76,21 +78,25 @@ export default function StockAlertsScreen() {
             {items.map((item) => {
               const sev = SEVERITY[item.severity];
               return (
-                <View key={item.product_id} style={styles.row}>
-                  <View style={[styles.sevIcon, { backgroundColor: sev.bg }]}>
-                    <sev.Icon size={16} color={sev.fg} />
+                <View key={item.product_id} style={[styles.row, isPhone && styles.rowPhone]}>
+                  <View style={styles.rowHead}>
+                    <View style={[styles.sevIcon, { backgroundColor: sev.bg }]}>
+                      <sev.Icon size={16} color={sev.fg} />
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={styles.name} numberOfLines={isPhone ? 2 : 1}>{item.name}</Text>
+                      <Text style={styles.meta}>
+                        {sev.label}
+                        {item.sku ? ` · SKU ${item.sku}` : ''}
+                      </Text>
+                    </View>
                   </View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
-                    <Text style={styles.meta}>
-                      {sev.label}
-                      {item.sku ? ` · SKU ${item.sku}` : ''}
-                    </Text>
+                  <View style={[styles.figures, isPhone && styles.figuresPhone]}>
+                    <Figure phone={isPhone} label="In stock" value={`${item.stock.toLocaleString()}${item.unit ? ` ${item.unit}` : ''}`} />
+                    <Figure phone={isPhone} label="Sells per day" value={item.avg_daily_units ? item.avg_daily_units.toLocaleString() : '—'} />
+                    <Figure phone={isPhone} label="Lasts" value={item.days_of_cover === null ? '—' : `${item.days_of_cover} days`} />
+                    <Figure phone={isPhone} label="Suggested order" value={item.suggested_reorder.toLocaleString()} strong />
                   </View>
-                  <Figure label="In stock" value={`${item.stock.toLocaleString()}${item.unit ? ` ${item.unit}` : ''}`} />
-                  <Figure label="Sells per day" value={item.avg_daily_units ? item.avg_daily_units.toLocaleString() : '—'} />
-                  <Figure label="Lasts" value={item.days_of_cover === null ? '—' : `${item.days_of_cover} days`} />
-                  <Figure label="Suggested order" value={item.suggested_reorder.toLocaleString()} strong />
                 </View>
               );
             })}
@@ -109,9 +115,9 @@ function Chip({ active, label, onPress }: { active: boolean; label: string; onPr
   );
 }
 
-function Figure({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+function Figure({ label, value, strong, phone }: { label: string; value: string; strong?: boolean; phone?: boolean }) {
   return (
-    <View style={styles.figure}>
+    <View style={[styles.figure, phone && styles.figurePhone]}>
       <Text style={[styles.figureValue, strong && { color: colors.primaryDark }]}>{value}</Text>
       <Text style={styles.figureLabel}>{label}</Text>
     </View>
@@ -136,6 +142,11 @@ const styles = StyleSheet.create({
   name: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.text } as any,
   meta: { fontSize: fontSizes.xs, color: colors.textSecondary, marginTop: 2 } as any,
   figure: { minWidth: 92, alignItems: 'flex-end' } as any,
+  figurePhone: { minWidth: 0, flexBasis: '47%', flexGrow: 1, alignItems: 'flex-start', backgroundColor: colors.background, borderRadius: 8, padding: 8 } as any,
+  rowPhone: { flexDirection: 'column', alignItems: 'stretch' } as any,
+  rowHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, flex: 1, minWidth: 220 } as any,
+  figures: { flexDirection: 'row', gap: spacing.md } as any,
+  figuresPhone: { flexWrap: 'wrap', gap: spacing.sm } as any,
   figureValue: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.text, fontVariant: ['tabular-nums'] } as any,
   figureLabel: { fontSize: fontSizes.xs, color: colors.textSecondary } as any,
 });

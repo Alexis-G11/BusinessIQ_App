@@ -17,7 +17,7 @@ export function KPICard({ label, value, delta, icon, style }: KPICardProps) {
         <Text style={styles.label}>{label}</Text>
         {icon && <View style={styles.iconWrap}>{icon}</View>}
       </View>
-      <Text style={styles.value}>{value}</Text>
+      <Text style={[styles.value, value.length > 11 && styles.valueLong]} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
       {delta && (
         <View style={styles.deltaRow}>
           <Text style={[styles.delta, { color: delta.positive ? colors.success : colors.danger }]}>
@@ -36,7 +36,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     padding: spacing.lg,
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 160,
+    minWidth: 150,
   } as ViewStyle,
   header: {
     flexDirection: 'row',
@@ -63,6 +66,9 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontWeight: fontWeights.bold,
     marginTop: spacing.xs,
+  } as TextStyle,
+  valueLong: {
+    fontSize: fontSizes.xl,
   } as TextStyle,
   deltaRow: {
     flexDirection: 'row',

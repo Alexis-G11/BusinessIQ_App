@@ -49,7 +49,7 @@ export default function ExpensesScreen() {
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
     >
       <View style={styles.header}>
-        <View>
+        <View style={{ flexShrink: 1, minWidth: 220 }}>
           <Text style={styles.pageTitle}>Expenses</Text>
           <Text style={styles.pageSubtitle}>{expenses.length} records · {formatCurrency(totalExpenses, currency, currencyExponent)} total</Text>
         </View>
@@ -95,7 +95,7 @@ export default function ExpensesScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background } as any,
   content: { padding: spacing.xl, gap: spacing.lg } as any,
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' } as any,
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 } as any,
   pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
   pageSubtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 } as any,
   searchRow: { flexDirection: 'row' } as any,

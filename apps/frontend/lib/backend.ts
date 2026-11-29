@@ -538,9 +538,10 @@ export const backendProductApi = {
     rows: ImportRowPayload[],
     mode: 'create_or_update' | 'create_only',
     idempotencyKey: string,
+    priceCurrency: string | null = null,
   ): Promise<ImportBatchResult> {
     return backendRequest('/products/import', {
-      method: 'POST', organizationId, idempotencyKey, body: { rows, mode },
+      method: 'POST', organizationId, idempotencyKey, body: { rows, mode, price_currency: priceCurrency },
     });
   },
   lookup(organizationId: string, code: string): Promise<BackendProduct> {
@@ -601,7 +602,18 @@ export interface DashboardQuery {
   granularity?: 'auto' | 'day' | 'week' | 'month';
 }
 
+export interface MoneyByCurrency {
+  currency: string;
+  main: boolean;
+  rate: number | null;
+  cash: number;
+  bank: number;
+  total: number;
+  value_in_main: number;
+}
+
 export interface DashboardData {
+  money_by_currency?: MoneyByCurrency[];
   organization_id: string;
   currency: string;
   currency_exponent: number;
@@ -651,7 +663,7 @@ export interface DashboardData {
     backtest_mae: number | null; naive_mae: number | null; history_days: number;
   };
   forecast_note: string | null;
-  anomalies: { date: string; value: number; direction: 'high' | 'low' }[];
+  anomalies: { date: string; value: number; direction: 'high' | 'low'; kind?: 'high' | 'low' | 'no_sales'; expected?: number }[];
   insights: { tone: InsightTone; title: string; detail: string }[];
 }
 
@@ -750,6 +762,7 @@ export interface SalesImportRowPayload {
   discount?: string;
   payment_method?: string;
   type?: string;
+  currency?: string;
 }
 
 export interface SalesImportResult {
@@ -769,11 +782,12 @@ export const backendSalesImportApi = {
     rows: SalesImportRowPayload[],
     dateOrder: 'dmy' | 'mdy',
     defaultPaymentMethod: string,
+    currency: string | null = null,
   ): Promise<SalesImportResult> {
     return backendRequest('/sales/import', {
       method: 'POST',
       organizationId,
-      body: { rows, date_order: dateOrder, default_payment_method: defaultPaymentMethod },
+      body: { rows, date_order: dateOrder, default_payment_method: defaultPaymentMethod, currency },
     });
   },
 };
@@ -804,7 +818,7 @@ export const backendBookkeepingApi = {
   listDailyTotals(organizationId: string): Promise<DailyTotals[]> {
     return backendRequest('/bookkeeping/daily-totals', { organizationId, fresh: true });
   },
-  recordDailyTotals(organizationId: string, body: { day: string; till: string; amounts: { method: TotalsMethod; amount_cents: number }[]; note?: string }): Promise<DailyTotals> {
+  recordDailyTotals(organizationId: string, body: { day: string; till: string; amounts: { method: TotalsMethod; amount_cents: number; currency?: string | null }[]; note?: string }): Promise<DailyTotals> {
     return backendRequest('/bookkeeping/daily-totals', { method: 'POST', organizationId, body });
   },
   deleteDailyTotals(organizationId: string, id: string): Promise<null> {
@@ -926,5 +940,40 @@ export const backendBusinessDataApi = {
   },
   cancelDeletion(organizationId: string): Promise<DeletionState> {
     return backendRequest('/business-data/deletion', { method: 'DELETE', organizationId });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Currencies: the business's other currencies and the rates the owner sets
+// ---------------------------------------------------------------------------
+export interface BusinessCurrency {
+  currency: string;
+  currency_exponent: number;
+  rate: string | null;            // 1 unit of this currency = rate units of the main currency
+  rate_effective_on: string | null;
+  held: { cash_cents: number; bank_cents: number; value_main_cents: number };
+}
+
+export interface CurrenciesState {
+  main: string;
+  main_exponent: number;
+  currencies: BusinessCurrency[];
+}
+
+export const backendCurrencyApi = {
+  list(organizationId: string, fresh = false): Promise<CurrenciesState> {
+    return backendRequest('/currencies', { organizationId, fresh });
+  },
+  add(organizationId: string, currency: string, rate: string): Promise<BusinessCurrency> {
+    return backendRequest('/currencies', { method: 'POST', organizationId, body: { currency, rate } });
+  },
+  setRate(organizationId: string, currency: string, rate: string, effectiveOn?: string): Promise<{ revaluation_main_cents: number }> {
+    return backendRequest(`/currencies/${currency}/rate`, { method: 'POST', organizationId, body: { rate, effective_on: effectiveOn ?? null } });
+  },
+  history(organizationId: string, currency: string): Promise<{ rate: string; effective_on: string; created_at: string | null }[]> {
+    return backendRequest(`/currencies/${currency}/rates`, { organizationId, fresh: true });
+  },
+  remove(organizationId: string, currency: string): Promise<null> {
+    return backendRequest(`/currencies/${currency}`, { method: 'DELETE', organizationId });
   },
 };

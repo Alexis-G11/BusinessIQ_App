@@ -1,5 +1,17 @@
 # BusinessIQ Changelog
 
+## 2026-11-30 — Phone and tablet layouts, analytics engine audit
+
+- **Phones and tablets:** page headers wrap their buttons under the title; Inventory shows two-line rows with a "Count stock" button, a search box and 50 products at a time (problems first) instead of thousands at once; Stock alerts become cards with four figures; the new sale screen puts the cart under the products on narrow screens; KPI values stay on one line; the dashboard's product performance and money-by-currency panels have phone layouts. Shared `useLayout()` hook (phone < 640 px, tablet < 1024 px).
+- **Analytics engine rebuilt after a stress test on ten kinds of shop** (`docs/ENGINE_AUDIT.md`, `apps/backend/app/services/forecasting.py`):
+  - forecasts use complete days only (today's half-recorded sales no longer pull them down) and start tomorrow;
+  - closed weekdays are forecast as zero and kept out of the model; zeros on normal trading days are treated as probable missed uploads and reported ("No sales recorded on …");
+  - salary-day (month-end) peaks are learned when they repeat;
+  - four methods backtested over three rolling weeks, best one used; 80% ranges from the backtest errors (77–84% coverage in the stress test, was up to 96%);
+  - unusual days judged against the same weekday, time of month and recent level, with the expected value in the message; routine big days (wholesale) no longer alerted.
+  - Stock warnings use the faster of the 7-day and 30-day sales pace (recall 88% → 97% at the same precision).
+- Tests: 9 new engine regression tests; currency test uses the shop's own date.
+
 ## 2026-11-29 — Working alongside any POS
 
 - **Upload sales** (`POST /api/v1/sales/import`, Sales → Upload sales): a till/POS sales report in any layout (Excel, CSV or pasted). Columns matched automatically (title rows skipped, TOTAL lines ignored), lines grouped into receipts, products matched by barcode → SKU → exact name, stock reduced, payments by method, one balanced journal entry per day. Each receipt is recorded once (`pos:` idempotency key), so re-uploading a report never double-counts. Receipts with an unknown product are skipped whole and listed. Weighed items are recorded at the amount charged; refunds are not imported yet.
@@ -146,3 +158,13 @@
 - Owners can download everything as one zip of CSV files (products, sales and refunds, customers, suppliers, purchases, expenses, payments, stock movements, chart of accounts, journal).
 - Owners can delete a business: type its name and the password; a banner shows the date for 7 days and "Keep it" cancels. After that, every record is removed; the locked audit history stays against an anonymous "Deleted business" with no name, contact details or tax number.
 - New columns on `organizations` (migration `f6b2d93a1e07`).
+
+## Two (or more) currencies
+- Settings › Currencies: add the other currencies a business trades in (up to 5) with the owner's own rate, written either way round ("1 USD = 190 LRD"). The books and reports stay in the main currency.
+- Products can be priced in any of the business's currencies (cost stays in the main currency). The product import has a "currency of the prices" choice.
+- Sales: the receipt can be written in any currency; customers can pay in either, or split across currencies and methods. Each payment keeps the amount handed over and the rate used.
+- Expenses, purchases (supplier bills), customer and supplier payments, and daily totals can each be in another currency, converted at the rate of their day.
+- Sales upload: a Currency column per line (USD, LRD, L$, $…), or one currency for the whole file. A receipt must be in one currency.
+- Dashboard "Money by currency": cash and MoMo/bank held in each currency, and what it is worth in the main currency today.
+- Changing a rate revalues the money held in that currency and books the difference to "Exchange gains and losses" (account 7100), so the balance sheet and cash flow stay exact.
+- New tables `business_currencies`, `exchange_rates`, `currency_movements`; currency columns on products, sales, payments, expenses, purchases (migration `a9c4e1f7d2b8`).
