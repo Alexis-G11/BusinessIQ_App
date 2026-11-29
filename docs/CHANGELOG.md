@@ -127,3 +127,22 @@
 - Added additive migration `a84d6c21f903` for nullable backend expense notes; source graph has one head. The migration and expense/accounting flow remain untested against PostgreSQL/Supabase.
 - Corrected the backend CI working directory so the test runner can resolve the `app` package, and added pure coverage for expense journal arithmetic and payment validation.
 - Expo TypeScript compiler check passed with zero diagnostics; Python AST and migration graph checks passed. Backend tests and runtime authentication/expense checks were unavailable in this host environment.
+
+## Customer feedback and reviews
+- Customers can rate BusinessIQ (1–5 stars), report a problem or suggest an idea from **Rate BusinessIQ** in the menu, or from a small card on the dashboard (shown once an account is a week old; "Not now" hides it for 30 days).
+- A review appears on the public page `/reviews` only when the customer ticked the consent box **and** the owner pressed "Show on website". The public average counts every rating, not only the published ones.
+- The owner (emails in `PLATFORM_ADMIN_EMAILS`) sees all feedback at `/admin-feedback`, can publish or hide it, and can download everything as JSON for sentiment analysis (customer emails are left out of the file).
+- New table `platform_feedback` (migration `e3f8a1c27b54`).
+
+## Load test: one supermarket, one year
+- 43,756 receipts / 155,962 lines imported in about a minute (database nearby); every page stays under a second, the API uses about 130 MB. Details and hosting advice: `docs/LOAD_TEST.md`.
+
+## Refunds in sales upload
+- Lines with a minus quantity or amount, or marked refund / return in a "Sale or refund" column, are recorded as refunds: goods back in stock, money back out of the till or MoMo, revenue and cost of goods reduced (one balanced journal entry per day). An exchange receipt becomes one sale and one refund. Uploading the same file again adds nothing.
+- The upload screen counts sales and refunds in the file before you confirm, and reports refunds recorded afterwards.
+- Dashboard, top products, categories, stock alerts and the AI assistant count refunds with a minus sign.
+
+## Your data (Settings)
+- Owners can download everything as one zip of CSV files (products, sales and refunds, customers, suppliers, purchases, expenses, payments, stock movements, chart of accounts, journal).
+- Owners can delete a business: type its name and the password; a banner shows the date for 7 days and "Keep it" cancels. After that, every record is removed; the locked audit history stays against an anonymous "Deleted business" with no name, contact details or tax number.
+- New columns on `organizations` (migration `f6b2d93a1e07`).

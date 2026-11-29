@@ -261,7 +261,7 @@ async def stock_count_preview(
         JournalEntry.organization_id == ctx.organization_id, JournalEntry.source_type == COUNT, JournalEntry.status == "posted"))
     from app.models.sales import Sale  # item-level sales already move cost of goods
     item_sales = await db.scalar(select(func.count(Sale.id)).where(
-        Sale.organization_id == ctx.organization_id, Sale.status == "completed", Sale.sale_date <= day,
+        Sale.organization_id == ctx.organization_id, Sale.status.in_(("completed", "refunded")), Sale.sale_date <= day,
         *( [Sale.sale_date > last] if last else [] )))
     return StockCountPreview(as_of=day, book_value_cents=await _inventory_value(db, ctx.organization_id, day),
                              last_count=last, item_level_sales_since_last_count=int(item_sales or 0))

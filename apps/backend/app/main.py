@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -8,17 +9,20 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.database import engine, get_db
+from app.database import AsyncSessionLocal, engine, get_db
+from app.services.business_data import purge_loop
 from app.routers import (
     analytics,
     assistant,
     audit,
     auth,
     billing,
+    business_data,
     bookkeeping,
     categories,
     customers,
     expenses,
+    feedback,
     inventory,
     memberships,
     organizations,
@@ -45,7 +49,10 @@ logger = logging.getLogger("businessiq")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting BusinessIQ API (%s)", settings.environment)
+    # Businesses whose 7-day deletion grace period is over are removed in the background.
+    purge_task = asyncio.create_task(purge_loop(AsyncSessionLocal))
     yield
+    purge_task.cancel()
     await engine.dispose()  # close database connections cleanly on shutdown
 
 
@@ -124,3 +131,5 @@ app.include_router(audit.router)
 app.include_router(analytics.router)
 app.include_router(assistant.router)
 app.include_router(billing.router)
+app.include_router(feedback.router)
+app.include_router(business_data.router)

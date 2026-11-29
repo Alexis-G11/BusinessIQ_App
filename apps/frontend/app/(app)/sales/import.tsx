@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
@@ -14,6 +14,7 @@ import {
   SALES_TEMPLATE_CSV,
   missingSalesFields,
   previewSales,
+  summarizeSales,
   runSalesImport,
   type SalesField,
   type SalesMapping,
@@ -98,7 +99,7 @@ export default function SalesImportScreen() {
     }
     setError(null);
     setStage('running');
-    setProgress({ linesSent: 0, receiptsCreated: 0, receiptsAlreadyImported: 0, revenueCents: 0, errors: [], errorCount: 0, warnings: [], done: false });
+    setProgress({ linesSent: 0, receiptsCreated: 0, receiptsAlreadyImported: 0, revenueCents: 0, refundsCreated: 0, refundedCents: 0, errors: [], errorCount: 0, warnings: [], done: false });
     try {
       await runSalesImport({
         organizationId: currentBusiness.id, source, mapping, headerRow: preview.headerRow,
@@ -111,7 +112,8 @@ export default function SalesImportScreen() {
   };
 
   const columnOptions = (preview?.headers ?? []).map((h, i) => ({ key: String(i), label: h || `Column ${i + 1}` }));
-  const nothingSaved = !!progress && progress.receiptsCreated === 0 && progress.errorCount > 0;
+  const nothingSaved = !!progress && progress.receiptsCreated === 0 && progress.refundsCreated === 0 && progress.errorCount > 0;
+  const summary = useMemo(() => (preview ? summarizeSales(preview.allRows, mapping) : null), [preview, mapping]);
 
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.content}>
@@ -223,6 +225,21 @@ export default function SalesImportScreen() {
               <Text style={[styles.note, { color: colors.danger }]}>Still needed: {missingSalesFields(mapping).join(', ')}.</Text>
             )}
           </Card>
+          {missingSalesFields(mapping).length === 0 && summary && (
+            <Card>
+              <Text style={styles.cardTitle}>In this file</Text>
+              <View style={styles.stats}>
+                <Stat label="Sales" value={summary.sales.toLocaleString()} />
+                <Stat label="Refunds" value={summary.refunds.toLocaleString()} />
+                <Stat label="Lines" value={summary.lines.toLocaleString()} />
+              </View>
+              <Text style={styles.cardText}>
+                {summary.refunds > 0
+                  ? 'Refunds put the goods back in stock and take the money back out of the till or MoMo. Sales already recorded before are skipped.'
+                  : 'No refunds found. Lines with a minus quantity or amount, or marked as a refund or return, are recorded as refunds.'}
+              </Text>
+            </Card>
+          )}
           <Card>
             <Text style={styles.cardTitle}>Preview</Text>
             <ScrollView horizontal>
@@ -265,6 +282,8 @@ export default function SalesImportScreen() {
             <Stat label="Receipts recorded" value={progress.receiptsCreated.toLocaleString()} />
             <Stat label="Already recorded before" value={progress.receiptsAlreadyImported.toLocaleString()} />
             <Stat label="Sales value" value={formatCurrency(progress.revenueCents / 100, currency || 'USD', exponent)} />
+            {progress.refundsCreated > 0 && <Stat label="Refunds recorded" value={progress.refundsCreated.toLocaleString()} />}
+            {progress.refundsCreated > 0 && <Stat label="Refunded" value={formatCurrency(progress.refundedCents / 100, currency || 'USD', exponent)} />}
             <Stat label="Lines with problems" value={progress.errorCount.toLocaleString()} warn={progress.errorCount > 0} />
           </View>
           {progress.errors.length > 0 && (

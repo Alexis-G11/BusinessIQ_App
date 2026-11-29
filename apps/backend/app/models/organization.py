@@ -45,6 +45,11 @@ class Organization(Base):
     business_size: Mapped[str] = mapped_column(String, nullable=True)  # micro|small|medium
     tax_rate_bps: Mapped[int] = mapped_column(Integer, default=0) #sales tax in basis points: 800 = 8.00%
     
+    # Deleting a business: requested by the owner, carried out after a 7-day grace period.
+    deletion_requested_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    deletion_requested_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    deletion_scheduled_for: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, useWindowDimensions } from 'react-native';
+import { Pressable, Text, View, StyleSheet, useWindowDimensions } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { nextRoute, useAuth } from '@/context/AuthContext';
 import { useBusiness } from '@/context/BusinessContext';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { TopBar } from '@/components/layout/TopBar';
 import { LoadingState } from '@/components/ui/States';
-import { colors } from '@/theme';
+import { colors, fontSizes, fontWeights } from '@/theme';
 
 export default function AppLayout() {
   const { session, loading: authLoading, authError, step } = useAuth();
@@ -67,6 +67,7 @@ export default function AppLayout() {
 
       <View style={styles.mainArea}>
         <TopBar onMobileMenu={() => setMobileSidebarOpen(!mobileSidebarOpen)} />
+        <DeletionBanner />
         <View style={styles.contentArea}>
           <Stack screenOptions={{ headerShown: false }} />
         </View>
@@ -75,7 +76,37 @@ export default function AppLayout() {
   );
 }
 
+/** While a business is waiting to be deleted, say so on every screen. */
+function DeletionBanner() {
+  const { currentBusiness } = useBusiness();
+  const router = useRouter();
+  const when = currentBusiness?.deletion_scheduled_for;
+  if (!when) return null;
+  const date = new Date(when.endsWith('Z') ? when : `${when}Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+  return (
+    <View style={styles.banner} accessibilityRole="alert">
+      <Text style={styles.bannerText}>{currentBusiness!.name} will be deleted on {date}.</Text>
+      <Pressable onPress={() => router.push('/(app)/settings/data' as never)} accessibilityRole="link" hitSlop={8}>
+        <Text style={styles.bannerLink}>Keep it</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  banner: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    backgroundColor: colors.dangerBg,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  } as any,
+  bannerText: { color: colors.danger, fontSize: fontSizes.sm, fontWeight: fontWeights.medium },
+  bannerLink: { color: colors.danger, fontSize: fontSizes.sm, fontWeight: fontWeights.bold, textDecorationLine: 'underline' },
   container: {
     flex: 1,
     flexDirection: 'row',

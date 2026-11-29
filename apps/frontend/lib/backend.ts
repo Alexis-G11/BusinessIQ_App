@@ -31,6 +31,7 @@ export interface BackendMe {
     subscription_status: SubscriptionStatus;
     trial_started_at: string | null;
     trial_ends_at: string | null;
+    deletion_scheduled_for?: string | null;
     created_at: string;
     updated_at: string;
   };
@@ -748,6 +749,7 @@ export interface SalesImportRowPayload {
   line_total?: string;
   discount?: string;
   payment_method?: string;
+  type?: string;
 }
 
 export interface SalesImportResult {
@@ -755,6 +757,8 @@ export interface SalesImportResult {
   receipts_already_imported: number;
   lines_imported: number;
   revenue_cents: number;
+  refunds_created?: number;
+  refunded_cents?: number;
   errors: { row_number: number; message: string }[];
   warnings: { row_number: number; message: string }[];
 }
@@ -811,5 +815,116 @@ export const backendBookkeepingApi = {
   },
   recordStockCount(organizationId: string, body: { as_of: string; counted_value_cents: number; note?: string }): Promise<{ book_value_cents: number; counted_value_cents: number; cost_of_goods_sold_cents: number }> {
     return backendRequest('/bookkeeping/stock-count', { method: 'POST', organizationId, body });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Feedback about BusinessIQ itself, from the businesses using it
+// ---------------------------------------------------------------------------
+export type FeedbackKind = 'review' | 'problem' | 'idea';
+export type FeedbackStatusValue = 'new' | 'published' | 'hidden';
+
+export interface FeedbackInput {
+  rating: number;
+  kind: FeedbackKind;
+  comment?: string | null;
+  allow_public: boolean;
+  public_name?: string | null;
+  public_business?: string | null;
+  public_location?: string | null;
+  organization_id?: string | null;
+  page?: string | null;
+}
+
+export interface FeedbackState {
+  last_submitted_at: string | null;
+  account_created_at: string | null;
+  is_platform_admin: boolean;
+}
+
+export interface PublicReviewsData {
+  average: number | null;
+  count: number;
+  distribution: Record<string, number>;
+  reviews: { rating: number; comment: string | null; name: string | null; business: string | null; location: string | null; date: string }[];
+}
+
+export interface AdminFeedbackItem {
+  id: string;
+  created_at: string;
+  rating: number;
+  kind: FeedbackKind;
+  comment: string | null;
+  allow_public: boolean;
+  public_name: string | null;
+  public_business: string | null;
+  public_location: string | null;
+  status: FeedbackStatusValue;
+  published_at: string | null;
+  page: string | null;
+  user_email: string | null;
+  business_name: string | null;
+  industry: string | null;
+  country: string | null;
+}
+
+export const backendFeedbackApi = {
+  submit(body: FeedbackInput): Promise<{ id: string }> {
+    return backendRequest('/feedback', { method: 'POST', body });
+  },
+  status(): Promise<FeedbackState> {
+    return backendRequest('/feedback/status', { fresh: true });
+  },
+  async publicReviews(): Promise<PublicReviewsData> {
+    const response = await fetch(`${API_URL}/api/v1/public/reviews`);
+    if (!response.ok) throw new BackendError('Could not load reviews.', response.status);
+    return response.json();
+  },
+  adminList(status?: FeedbackStatusValue): Promise<AdminFeedbackItem[]> {
+    return backendRequest(`/admin/feedback${status ? `?status=${status}` : ''}`, { fresh: true });
+  },
+  adminSetStatus(id: string, status: FeedbackStatusValue): Promise<AdminFeedbackItem> {
+    return backendRequest(`/admin/feedback/${id}`, { method: 'PATCH', body: { status } });
+  },
+  adminExport(): Promise<unknown> {
+    return backendRequest('/admin/feedback/export', { fresh: true });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Your data: download everything, delete the business
+// ---------------------------------------------------------------------------
+export interface DeletionState {
+  scheduled_for: string | null;
+  requested_at: string | null;
+  grace_days: number;
+}
+
+export const backendBusinessDataApi = {
+  /** The whole business as a zip of CSV files. */
+  async download(organizationId: string): Promise<{ blob: Blob; filename: string }> {
+    const { data: { session } } = await supabase.auth.getSession();
+    const response = await fetch(`${API_URL}/api/v1/business-data/export`, {
+      headers: {
+        ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+        'X-Organization-Id': organizationId,
+      },
+    });
+    if (!response.ok) {
+      let detail = 'Could not prepare your download. Try again in a minute.';
+      try { detail = (await response.json()).detail ?? detail; } catch { /* not JSON */ }
+      throw new BackendError(detail, response.status);
+    }
+    const match = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '');
+    return { blob: await response.blob(), filename: match?.[1] ?? 'businessiq-data.zip' };
+  },
+  deletion(organizationId: string): Promise<DeletionState> {
+    return backendRequest('/business-data/deletion', { organizationId, fresh: true });
+  },
+  requestDeletion(organizationId: string, confirmName: string): Promise<DeletionState> {
+    return backendRequest('/business-data/deletion', { method: 'POST', organizationId, body: { confirm_name: confirmName } });
+  },
+  cancelDeletion(organizationId: string): Promise<DeletionState> {
+    return backendRequest('/business-data/deletion', { method: 'DELETE', organizationId });
   },
 };

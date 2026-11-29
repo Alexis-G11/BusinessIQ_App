@@ -1,7 +1,7 @@
 /** Column matching for sales reports: pure functions, no app dependencies (unit-testable). */
 export type SalesField =
   | 'date' | 'receipt' | 'barcode' | 'sku' | 'product' | 'quantity'
-  | 'unit_price' | 'line_total' | 'discount' | 'payment_method';
+  | 'unit_price' | 'line_total' | 'discount' | 'payment_method' | 'type';
 
 export const SALES_FIELDS: { key: SalesField; label: string; help: string }[] = [
   { key: 'date', label: 'Date', help: 'When the sale happened (required)' },
@@ -14,6 +14,7 @@ export const SALES_FIELDS: { key: SalesField; label: string; help: string }[] = 
   { key: 'line_total', label: 'Line total', help: 'Amount charged for the line' },
   { key: 'discount', label: 'Discount', help: 'Discount on the line' },
   { key: 'payment_method', label: 'Payment method', help: 'Cash, MoMo, card…' },
+  { key: 'type', label: 'Sale or refund', help: 'Optional: marks refund / return lines. A minus quantity or amount also counts as a refund' },
 ];
 
 const SYNONYMS: Record<SalesField, string[]> = {
@@ -27,6 +28,7 @@ const SYNONYMS: Record<SalesField, string[]> = {
   line_total: ['line total', 'total', 'amount', 'net amount', 'net', 'net sales', 'sales', 'value', 'line amount', 'total amount', 'gross amount', 'subtotal', 'amount paid'],
   discount: ['discount', 'disc', 'discount amount', 'rebate', 'reduction'],
   payment_method: ['payment method', 'payment', 'payment type', 'tender', 'tender type', 'paid by', 'method', 'mode', 'pay mode', 'payment mode'],
+  type: ['type', 'transaction type', 'txn type', 'sale type', 'line type', 'sale or refund', 'refund', 'return', 'is refund', 'is return'],
 };
 
 export type SalesMapping = Partial<Record<SalesField, number>>;
@@ -40,6 +42,8 @@ export function detectSalesColumns(headers: string[]): SalesMapping {
   for (const pass of ['exact', 'partial'] as const) {
     for (const field of Object.keys(SYNONYMS) as SalesField[]) {
       if (mapping[field] !== undefined) continue;
+      // "Type" is too common a word ("Product type", "Payment type"): exact names only.
+      if (field === 'type' && pass === 'partial') continue;
       const idx = normalized.findIndex((h, i) => !used.has(i) && SYNONYMS[field].some((syn) =>
         pass === 'exact' ? h === syn : h.length > 2 && syn.length > 3 && h.includes(syn),
       ));
@@ -72,3 +76,33 @@ export function guessDateOrder(samples: string[]): 'dmy' | 'mdy' {
   return 'dmy';
 }
 
+
+const REFUND_WORDS = ['refund', 'return', 'void', 'credit note', 'reversal', 'retour', 'rembourse'];
+const isNegative = (v?: string) => {
+  const t = String(v ?? '').trim();
+  return t.startsWith('-') || (t.startsWith('(') && t.endsWith(')'));
+};
+
+/** Same rule as the server: a minus quantity or amount, or a refund word in the Type column. */
+export function isRefundLine(line: { quantity?: string; unit_price?: string; line_total?: string; type?: string }): boolean {
+  const kind = String(line.type ?? '').toLowerCase();
+  return isNegative(line.quantity) || isNegative(line.unit_price) || isNegative(line.line_total) || REFUND_WORDS.some((w) => kind.includes(w));
+}
+
+/** Receipts with sale lines and receipts with refund lines in a file (for the preview). */
+export function summarizeSales(rows: string[][], mapping: SalesMapping): { sales: number; refunds: number; lines: number } {
+  const cell = (r: string[], f: SalesField) => (mapping[f] === undefined ? undefined : String(r[mapping[f] as number] ?? '').trim() || undefined);
+  const sales = new Set<string>();
+  const refunds = new Set<string>();
+  let lines = 0;
+  rows.forEach((r, i) => {
+    const name = (cell(r, 'product') ?? '').toLowerCase();
+    if (/^(sub[ -]?)?total|^grand total|^totals?$/.test(name)) return;
+    if (!cell(r, 'barcode') && !cell(r, 'sku') && !name) return;
+    lines += 1;
+    const receipt = `${cell(r, 'date')?.slice(0, 10) ?? ''}|${cell(r, 'receipt') ?? `row ${i}`}`;
+    const refund = isRefundLine({ quantity: cell(r, 'quantity'), unit_price: cell(r, 'unit_price'), line_total: cell(r, 'line_total'), type: cell(r, 'type') });
+    (refund ? refunds : sales).add(receipt);
+  });
+  return { sales: sales.size, refunds: refunds.size, lines };
+}

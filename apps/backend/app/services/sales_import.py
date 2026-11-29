@@ -12,6 +12,12 @@ Safety rules:
   amount), stored as the sale's idempotency key "pos:<key>".
 * A receipt with any bad line is skipped whole, so totals never go half in.
 * Every amount is checked against the business currency's precision.
+
+Refunds / returns: a line with a negative quantity or amount (or marked as a
+refund or return in a "type" column) is a refund. The refund lines of a receipt
+are recorded together as one refund (a sale record with status "refunded"):
+the money goes back out of the till, the goods go back into stock, and revenue
+and cost of goods go down, in one balanced journal entry per day.
 """
 from __future__ import annotations
 
@@ -110,11 +116,24 @@ def parse_sale_quantity(value) -> Decimal:
         quantity = Decimal(cleaned)
     except InvalidOperation as exc:
         raise RowError(f"quantity '{raw}' is not a number") from exc
-    if quantity <= 0:
-        raise RowError("quantity must be more than 0 (refunds are not imported yet)")
-    if quantity > 1_000_000:
+    if quantity == 0:
+        raise RowError("quantity cannot be 0")
+    if abs(quantity) > 1_000_000:
         raise RowError("quantity is too large")
     return quantity
+
+
+_REFUND_WORDS = ("refund", "return", "void", "credit note", "reversal", "retour", "rembourse")
+
+
+def _signed_amount(value, field: str) -> tuple[int | None, bool]:
+    """(cents, negative) for an amount that may be written -1,200 or (1,200)."""
+    if value is None or clean_text(value) == "":
+        return None, False
+    raw = clean_text(value)
+    negative = raw.startswith("-") or (raw.startswith("(") and raw.endswith(")"))
+    unsigned = raw.strip("()").lstrip("-").strip()
+    return parse_amount_to_cents(unsigned, 2, field), negative
 
 
 def _ceil_to_unit(cents_value: Decimal, exponent: int) -> int:
@@ -138,6 +157,7 @@ class ParsedLine:
     discount_cents: int
     method: str
     weighed: bool = False
+    refund: bool = False
 
 
 def parse_line(raw: dict, exponent: int, *, date_order: str, default_method: str) -> ParsedLine:
@@ -149,11 +169,14 @@ def parse_line(raw: dict, exponent: int, *, date_order: str, default_method: str
     if not (barcode or sku or name):
         raise RowError("each line needs a barcode, SKU or product name")
     qty = parse_sale_quantity(raw.get("quantity"))
-    unit = parse_amount_to_cents(raw.get("unit_price"), 2, "unit price")
-    total = parse_amount_to_cents(raw.get("line_total"), 2, "line total")
-    discount = parse_amount_to_cents(raw.get("discount"), 2, "discount") or 0
+    unit, unit_neg = _signed_amount(raw.get("unit_price"), "unit price")
+    total, total_neg = _signed_amount(raw.get("line_total"), "line total")
+    discount = _signed_amount(raw.get("discount"), "discount")[0] or 0
     if unit is None and total is None:
         raise RowError("each line needs a unit price or a line total")
+    kind = clean_text(raw.get("type")).lower() if raw.get("type") else ""
+    refund = qty < 0 or unit_neg or total_neg or any(word in kind for word in _REFUND_WORDS)
+    qty = abs(qty)
 
     weighed = qty != qty.to_integral_value()
     if weighed:
@@ -172,6 +195,9 @@ def parse_line(raw: dict, exponent: int, *, date_order: str, default_method: str
         fingerprint = f"{sale_day}|{barcode or ''}|{sku or ''}|{(name or '').lower()}|{quantity}|{unit}|{total}|{discount}"
         key = "row:" + hashlib.sha256(fingerprint.encode()).hexdigest()[:24]
         label = f"row {row_number}"
+    if refund:
+        # The refund lines of a receipt become their own record, next to its sale.
+        key += "|refund"
 
     line = ParsedLine(
         row_number=row_number,
@@ -187,6 +213,7 @@ def parse_line(raw: dict, exponent: int, *, date_order: str, default_method: str
         discount_cents=discount,
         method=parse_method(raw.get("payment_method"), default_method),
         weighed=weighed,
+        refund=refund,
     )
     _check_precision(line, exponent)
     return line
@@ -240,6 +267,8 @@ def line_amounts(line: ParsedLine, list_price_cents: int, exponent: int) -> tupl
 @dataclass
 class ImportResult:
     receipts_created: int = 0
+    refunds_created: int = 0
+    refunded_cents: int = 0
     receipts_already_imported: int = 0
     lines_imported: int = 0
     revenue_cents: int = 0
@@ -361,6 +390,7 @@ async def import_sales_batch(
 
     count = await db.scalar(select(func.count()).select_from(Sale).where(Sale.organization_id == organization_id))
     per_day: dict[date, dict] = defaultdict(lambda: {"subtotal": 0, "discount": 0, "paid": defaultdict(int), "cogs": 0, "sales": 0})
+    refunds_per_day: dict[date, dict] = defaultdict(lambda: {"subtotal": 0, "discount": 0, "paid": defaultdict(int), "cogs": 0, "sales": 0})
     low_stock_warned: set[uuid.UUID] = set()
 
     # 5. Build each receipt as a sale.
@@ -385,22 +415,28 @@ async def import_sales_batch(
 
         count += 1
         first = lines[0]
+        is_refund = first.refund
         total = subtotal - discount
+        from_report = first.receipt_label.startswith("row ")
+        if is_refund:
+            notes = "Refund imported from POS sales report" if from_report else f"Refund imported from POS receipt {first.receipt_label}"
+        else:
+            notes = "Imported from POS sales report" if from_report else f"Imported from POS receipt {first.receipt_label}"
         # IDs are set here (not by the database) so nothing has to be written
         # until the end: the whole batch then goes in a few combined statements.
         sale = Sale(
             id=uuid.uuid4(),
             organization_id=organization_id,
-            reference=f"S-{count:06d}",
+            reference=f"{'R' if is_refund else 'S'}-{count:06d}",
             sale_date=first.sale_date,
-            status="completed",
+            status="refunded" if is_refund else "completed",
             subtotal_cents=subtotal,
             discount_cents=discount,
             tax_cents=0,
             total_cents=total,
             amount_paid_cents=total,
             payment_status="paid",
-            notes=f"Imported from POS receipt {first.receipt_label}" if not first.receipt_label.startswith("row ") else "Imported from POS sales report",
+            notes=notes,
             created_by=user_id,
             idempotency_key=keys[key],
         )
@@ -420,52 +456,70 @@ async def import_sales_batch(
             db.add(SaleItem(id=uuid.uuid4(), sale_id=sale.id, product_id=product_id, product_name=product.name, quantity=qty,
                             unit_price_cents=unit_price, unit_cost_cents=unit_cost))
             cogs += qty * unit_cost
-            product.stock_quantity = (product.stock_quantity or 0) - qty
-            db.add(InventoryTransaction(id=uuid.uuid4(), organization_id=organization_id, product_id=product_id, movement_type="sale",
-                                        quantity_change=-qty, resulting_quantity=product.stock_quantity,
+            change = qty if is_refund else -qty  # returned goods go back on the shelf
+            product.stock_quantity = (product.stock_quantity or 0) + change
+            db.add(InventoryTransaction(id=uuid.uuid4(), organization_id=organization_id, product_id=product_id,
+                                        movement_type="return" if is_refund else "sale",
+                                        quantity_change=change, resulting_quantity=product.stock_quantity,
                                         reference_type="sale", reference_id=sale.id, created_by=user_id))
-            if product.stock_quantity < 0 and product_id not in low_stock_warned:
+            if not is_refund and product.stock_quantity < 0 and product_id not in low_stock_warned:
                 low_stock_warned.add(product_id)
                 result.warnings.append({"row_number": lines[0].row_number,
                                         "message": f"'{product.name}' is now below zero in BusinessIQ ({product.stock_quantity}); record the delivery or a stock count"})
 
         method = first.method
         if total > 0:
-            payment = Payment(id=uuid.uuid4(), organization_id=organization_id, method=method, amount_cents=total, direction="in",
+            payment = Payment(id=uuid.uuid4(), organization_id=organization_id, method=method, amount_cents=total,
+                              direction="out" if is_refund else "in",
                               payment_date=first.sale_date, created_by=user_id, idempotency_key=f"{keys[key]}:1")
             db.add(payment)
             db.add(PaymentAllocation(id=uuid.uuid4(), payment_id=payment.id, reference_type="sale", reference_id=sale.id, amount_cents=total))
 
-        day = per_day[first.sale_date]
+        day = (refunds_per_day if is_refund else per_day)[first.sale_date]
         day["subtotal"] += sale.subtotal_cents
         day["discount"] += sale.discount_cents
         day["paid"][method] += total
         day["cogs"] += cogs
         day["sales"] += 1
-        result.receipts_created += 1
         result.lines_imported += len(lines)
-        result.revenue_cents += total
+        if is_refund:
+            result.refunds_created += 1
+            result.refunded_cents += total
+        else:
+            result.receipts_created += 1
+            result.revenue_cents += total
 
     # 6. Write every sale, item, stock movement and payment of the batch at once.
     await db.flush()
 
-    # 7. One balanced journal entry per day of imported sales.
-    if per_day:
+    # 7. One balanced journal entry per day of imported sales, and one per day of
+    #    refunds (the same lines with debit and credit swapped).
+    if per_day or refunds_per_day:
         from app.services.sales_service import _account_ids  # local import avoids a cycle
 
         accounts = await _account_ids(db, organization_id)
-        for day_date, day in sorted(per_day.items()):
-            totals = Totals(day["subtotal"], day["discount"], 0, day["subtotal"] - day["discount"])
-            ledger = build_ledger_lines(totals, dict(day["paid"]), day["cogs"])
-            if len(ledger) >= 2:
+        for refund, days in ((False, per_day), (True, refunds_per_day)):
+            for day_date, day in sorted(days.items()):
+                totals = Totals(day["subtotal"], day["discount"], 0, day["subtotal"] - day["discount"])
+                ledger = build_ledger_lines(totals, dict(day["paid"]), day["cogs"])
+                if len(ledger) < 2:
+                    continue
+                n = day["sales"]
+                lines_in = [
+                    JournalLineInput(accounts[l.account], debit=l.credit, credit=l.debit) if refund
+                    else JournalLineInput(accounts[l.account], debit=l.debit, credit=l.credit)
+                    for l in ledger
+                ]
                 await create_and_post_journal_entry(
-                    db, organization_id, day_date,
-                    [JournalLineInput(accounts[l.account], debit=l.debit, credit=l.credit) for l in ledger],
-                    description=f"POS sales import: {day['sales']} receipt{'s' if day['sales'] != 1 else ''}",
-                    source_type="sales_import", source_id=uuid.uuid4(), posted_by=user_id, commit=False,
+                    db, organization_id, day_date, lines_in,
+                    description=(f"POS refunds import: {n} refund{'s' if n != 1 else ''}" if refund
+                                 else f"POS sales import: {n} receipt{'s' if n != 1 else ''}"),
+                    source_type="sales_import_refund" if refund else "sales_import",
+                    source_id=uuid.uuid4(), posted_by=user_id, commit=False,
                 )
         record_audit_event(db, organization_id=organization_id, actor_user_id=user_id, action="sales.imported",
                            target_type="sale", target_id=None,
-                           details={"receipts": result.receipts_created, "revenue_cents": result.revenue_cents})
+                           details={"receipts": result.receipts_created, "revenue_cents": result.revenue_cents,
+                                    "refunds": result.refunds_created, "refunded_cents": result.refunded_cents})
     await db.commit()
     return result

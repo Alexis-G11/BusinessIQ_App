@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     anthropic_model: str = "claude-sonnet-5-5"
     ai_daily_message_limit: int = 100  # per user per day
 
+    # --- Platform owner ---
+    # Comma-separated emails allowed to read, publish and export customer feedback.
+    platform_admin_emails: str = ""
+
     # --- Abuse protection ---
     auth_rate_limit_per_minute: int = 10  # per IP on signup/resend/onboarding endpoints
 
@@ -59,6 +63,10 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
+
+    @property
+    def platform_admin_list(self) -> set[str]:
+        return {e.strip().lower() for e in self.platform_admin_emails.split(",") if e.strip()}
 
     @property
     def cors_origin_list(self) -> list[str]:

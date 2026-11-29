@@ -309,6 +309,7 @@ class SalesImportRow(BaseModel):
     line_total: str | None = Field(default=None, max_length=40)
     discount: str | None = Field(default=None, max_length=40)
     payment_method: str | None = Field(default=None, max_length=60)
+    type: str | None = Field(default=None, max_length=60)
 
 
 class SalesImportIn(BaseModel):
@@ -327,6 +328,8 @@ class SalesImportOut(BaseModel):
     receipts_already_imported: int
     lines_imported: int
     revenue_cents: int
+    refunds_created: int = 0
+    refunded_cents: int = 0
     errors: list[SalesImportIssue]
     warnings: list[SalesImportIssue]
 
@@ -357,6 +360,8 @@ async def import_sales(
         receipts_already_imported=result.receipts_already_imported,
         lines_imported=result.lines_imported,
         revenue_cents=result.revenue_cents,
+        refunds_created=result.refunds_created,
+        refunded_cents=result.refunded_cents,
         errors=[SalesImportIssue(**e) for e in result.errors],
         warnings=[SalesImportIssue(**w) for w in result.warnings],
     )

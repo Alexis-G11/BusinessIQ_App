@@ -166,6 +166,7 @@ class OrganizationOut(BaseModel):
     subscription_status: str
     trial_started_at: datetime | None
     trial_ends_at: datetime | None
+    deletion_scheduled_for: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

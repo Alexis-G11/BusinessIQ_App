@@ -42,6 +42,7 @@ class AuthPayload:
     user_id: uuid.UUID
     email: str | None
     aal: str = "aal1"  # Supabase assurance level: aal2 means a second factor was used
+    issued_at: int | None = None  # when the token was issued (seconds since 1970), for "sign in again" checks
 
 
 def _unauthorized(detail: str = "Invalid or expired token") -> HTTPException:
@@ -93,7 +94,9 @@ async def get_auth_payload(
     except ValueError as exc:
         raise _unauthorized() from exc
 
-    return AuthPayload(user_id=user_id, email=claims.get("email"), aal=str(claims.get("aal") or "aal1"))
+    iat = claims.get("iat")
+    return AuthPayload(user_id=user_id, email=claims.get("email"), aal=str(claims.get("aal") or "aal1"),
+                       issued_at=int(iat) if isinstance(iat, (int, float)) else None)
 
 
 async def get_current_user(

@@ -65,9 +65,27 @@ def test_weighed_item_becomes_one_unit_at_amount_charged():
     assert line.weighed and line.quantity == 1 and line.net_line_cents == 600
 
 
-def test_refund_rows_are_not_imported():
+@pytest.mark.parametrize("fields", [
+    {"quantity": "-1", "unit_price": "2.00"},
+    {"quantity": "1", "line_total": "-2.00"},
+    {"quantity": "1", "line_total": "(2.00)"},
+    {"quantity": "1", "unit_price": "2.00", "type": "Return"},
+    {"quantity": "1", "unit_price": "2.00", "type": "REFUND"},
+])
+def test_refund_lines_are_recognised(fields):
+    line = _line(**fields)
+    assert line.refund and line.quantity == 1
+    assert line.receipt_key.endswith("|refund")
+
+
+def test_sale_line_is_not_a_refund():
+    line = _line(quantity="1", unit_price="2.00", type="Sale")
+    assert not line.refund and not line.receipt_key.endswith("|refund")
+
+
+def test_zero_quantity_is_rejected():
     with pytest.raises(RowError):
-        _line(quantity="-1", unit_price="2.00")
+        _line(quantity="0", unit_price="2.00")
 
 
 def test_rows_without_receipt_get_a_stable_key():

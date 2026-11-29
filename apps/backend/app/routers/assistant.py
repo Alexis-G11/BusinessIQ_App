@@ -16,7 +16,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -201,13 +201,14 @@ async def run_tool(name: str, args: dict, ctx: OrgContext, db: AsyncSession) -> 
             await db.execute(
                 select(
                     bucket,
-                    func.count(Sale.id),
-                    func.coalesce(func.sum(Sale.total_cents), 0),
+                    func.count(Sale.id).filter(Sale.status == "completed"),
+                    # refunds (status "refunded") reduce the period's sales
+                    func.coalesce(func.sum(case((Sale.status == "refunded", -Sale.total_cents), else_=Sale.total_cents)), 0),
                     func.coalesce(func.sum(Sale.total_cents - Sale.amount_paid_cents), 0),
                 )
                 .where(
                     Sale.organization_id == ctx.organization_id,
-                    Sale.status == "completed",
+                    Sale.status.in_(("completed", "refunded")),
                     Sale.sale_date >= start,
                     Sale.sale_date <= end,
                 )

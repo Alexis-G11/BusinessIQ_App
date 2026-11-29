@@ -144,9 +144,9 @@ async def _balances(db: AsyncSession, org_id: uuid.UUID, as_of: date) -> dict[st
 async def _velocity(db: AsyncSession, org_id: uuid.UUID, since: date, product_ids: list[uuid.UUID] | None = None):
     """Units sold per product per day since `since` (completed sales only)."""
     stmt = (
-        select(SaleItem.product_id, func.coalesce(func.sum(SaleItem.quantity), 0))
+        select(SaleItem.product_id, func.coalesce(func.sum(_signed_qty()), 0))
         .join(Sale, Sale.id == SaleItem.sale_id)
-        .where(Sale.organization_id == org_id, Sale.status == "completed", Sale.sale_date >= since)
+        .where(Sale.organization_id == org_id, _COUNTED, Sale.sale_date >= since)
         .group_by(SaleItem.product_id)
     )
     if product_ids is not None:
@@ -165,9 +165,9 @@ async def stock_alerts(db: AsyncSession, org_id: uuid.UUID, today: date, limit: 
     window = 30
     since = today - timedelta(days=window - 1)
     sold = (
-        select(SaleItem.product_id.label("product_id"), func.sum(SaleItem.quantity).label("units"))
+        select(SaleItem.product_id.label("product_id"), func.sum(_signed_qty()).label("units"))
         .join(Sale, Sale.id == SaleItem.sale_id)
-        .where(Sale.organization_id == org_id, Sale.status == "completed", Sale.sale_date >= since)
+        .where(Sale.organization_id == org_id, _COUNTED, Sale.sale_date >= since)
         .group_by(SaleItem.product_id)
         .subquery()
     )
@@ -363,12 +363,23 @@ def _compress(values: list[float], points: int = SPARK_POINTS) -> list[float]:
     return out
 
 
+# Refunds (imported returns) are stored as sales with status "refunded": they count
+# with a minus sign everywhere sale lines are summed, exactly as the ledger does.
+_SIGN = case((Sale.status == "refunded", -1), else_=1)
+_COUNTED = Sale.status.in_(("completed", "refunded"))
+
+
+def _signed_qty():
+    return SaleItem.quantity * _SIGN
+
+
 def _net_line_revenue():
     """Line revenue after the sale's discount is spread across its lines (cents, numeric).
 
-    Equals the revenue posted to the ledger for the sale (subtotal - discount).
+    Equals the revenue posted to the ledger for the sale (subtotal - discount);
+    negative for a refund.
     """
-    return cast(SaleItem.quantity * SaleItem.unit_price_cents, Numeric) * (
+    return cast(SaleItem.quantity * SaleItem.unit_price_cents * _SIGN, Numeric) * (
         cast(Sale.subtotal_cents - Sale.discount_cents, Numeric)
         / func.nullif(cast(Sale.subtotal_cents, Numeric), 0)
     )
@@ -382,15 +393,15 @@ async def _line_daily(
         select(
             Sale.sale_date,
             func.coalesce(func.sum(_net_line_revenue()), 0),
-            func.coalesce(func.sum(cast(SaleItem.quantity * SaleItem.unit_cost_cents, Numeric)), 0),
-            func.coalesce(func.sum(SaleItem.quantity), 0),
-            func.count(func.distinct(Sale.id)),
+            func.coalesce(func.sum(cast(SaleItem.quantity * SaleItem.unit_cost_cents * _SIGN, Numeric)), 0),
+            func.coalesce(func.sum(_signed_qty()), 0),
+            func.count(func.distinct(case((Sale.status == "completed", Sale.id)))),
         )
         .select_from(SaleItem)
         .join(Sale, Sale.id == SaleItem.sale_id)
         .where(
             Sale.organization_id == org_id,
-            Sale.status == "completed",
+            _COUNTED,
             Sale.sale_date >= start,
             Sale.sale_date <= end,
         )
@@ -501,7 +512,7 @@ async def _build_dashboard(
     # connection (a few at a time), instead of waiting for one after another.
     filtered = category_id is not None
     net_rev = func.sum(_net_line_revenue())
-    line_cost = func.sum(cast(SaleItem.quantity * SaleItem.unit_cost_cents, Numeric))
+    line_cost = func.sum(cast(SaleItem.quantity * SaleItem.unit_cost_cents * _SIGN, Numeric))
     outstanding = Sale.total_cents - Sale.amount_paid_cents
     prod_stmt = (
         select(
@@ -510,7 +521,7 @@ async def _build_dashboard(
             ProductCategory.name,
             func.coalesce(net_rev, 0),
             func.coalesce(line_cost, 0),
-            func.coalesce(func.sum(SaleItem.quantity), 0),
+            func.coalesce(func.sum(_signed_qty()), 0),
             Product.stock_quantity,
             Product.reorder_level,
         )
@@ -521,7 +532,7 @@ async def _build_dashboard(
         .where(
             Sale.organization_id == org_id,
             Product.organization_id == org_id,
-            Sale.status == "completed",
+            _COUNTED,
             Sale.sale_date >= start,
             Sale.sale_date <= end,
         )
@@ -575,7 +586,7 @@ async def _build_dashboard(
                 ProductCategory.name,
                 func.coalesce(net_rev, 0),
                 func.coalesce(line_cost, 0),
-                func.coalesce(func.sum(SaleItem.quantity), 0),
+                func.coalesce(func.sum(_signed_qty()), 0),
             )
             .select_from(SaleItem)
             .join(Sale, Sale.id == SaleItem.sale_id)
@@ -584,7 +595,7 @@ async def _build_dashboard(
             .where(
                 Sale.organization_id == org_id,
                 Product.organization_id == org_id,
-                Sale.status == "completed",
+                _COUNTED,
                 Sale.sale_date >= start,
                 Sale.sale_date <= end,
             )
@@ -644,7 +655,7 @@ async def _build_dashboard(
         )
         .select_from(SaleItem)
         .join(Sale, Sale.id == SaleItem.sale_id)
-        .where(Sale.organization_id == org_id, Sale.status == "completed", Sale.sale_date >= start, Sale.sale_date <= end)
+        .where(Sale.organization_id == org_id, _COUNTED, Sale.sale_date >= start, Sale.sale_date <= end)
     ))
 
     daily = await t_daily

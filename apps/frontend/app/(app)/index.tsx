@@ -6,6 +6,7 @@ import { useBusiness } from '@/context/BusinessContext';
 import { useLiveDashboard } from '@/hooks/useLiveDashboard';
 import { TimeSeriesChart } from '@/components/charts/TimeSeriesChart';
 import { Sparkline } from '@/components/charts/Sparkline';
+import { FeedbackPrompt } from '@/components/feedback/FeedbackPrompt';
 import { FilterSelect } from '@/components/ui/FilterSelect';
 import { Button } from '@/components/ui/Button';
 import { ErrorState, LoadingState } from '@/components/ui/States';
@@ -124,6 +125,8 @@ export default function DashboardScreen() {
           <FilterSelect label="Show by" value={granularity} options={GRANULARITY} onChange={(g) => setGranularity(g as typeof granularity)} minWidth={narrow ? 0 : 120} grow={narrow} />
         </View>
       </View>
+
+      <FeedbackPrompt />
 
       {!data.has_activity ? (
         <GettingStarted onGo={(path) => router.push(path as never)} />

@@ -393,6 +393,7 @@ function businessFromOrganization(row: BackendOrganizationMembership, userId: st
     subscription_status: status,
     trial_started_at: org.trial_started_at,
     trial_ends_at: org.trial_ends_at,
+    deletion_scheduled_for: org.deletion_scheduled_for ?? null,
     created_at: org.created_at,
     updated_at: org.updated_at,
   };

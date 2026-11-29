@@ -12,17 +12,20 @@ import {
   SALES_FIELDS,
   detectSalesColumns,
   guessDateOrder,
+  isRefundLine,
   missingSalesFields,
+  summarizeSales,
   type SalesField,
   type SalesMapping,
 } from '@/lib/salesColumns';
 
-export { SALES_FIELDS, detectSalesColumns, guessDateOrder, missingSalesFields };
+export { SALES_FIELDS, detectSalesColumns, guessDateOrder, isRefundLine, missingSalesFields, summarizeSales };
 export type { SalesField, SalesMapping };
 
 export interface SalesPreview {
   headers: string[];
   rows: string[][];
+  allRows: string[][];      // every data row, for the sales / refunds count
   headerRow: number;        // 1-based row of column names
   mapping: SalesMapping;
   dateOrder: 'dmy' | 'mdy';
@@ -49,7 +52,7 @@ async function readAll(source: ImportSource, previewOnly: boolean): Promise<stri
 }
 
 export async function previewSales(source: ImportSource): Promise<SalesPreview> {
-  const all = await readAll(source, true);
+  const all = await readAll(source, false);
   const index = findHeader(all);
   if (index < 0) {
     throw new Error('We couldn’t find the column names. The file needs a row naming its columns, such as Date, Receipt, Product, Qty, Price.');
@@ -58,7 +61,7 @@ export async function previewSales(source: ImportSource): Promise<SalesPreview> 
   const rows = all.slice(index + 1, index + 9);
   const mapping = detectSalesColumns(headers);
   const dateSamples = mapping.date === undefined ? [] : all.slice(index + 1, index + 40).map((r) => String(r[mapping.date as number] ?? ''));
-  return { headers, rows, headerRow: index + 1, mapping, dateOrder: guessDateOrder(dateSamples) };
+  return { headers, rows, allRows: all.slice(index + 1), headerRow: index + 1, mapping, dateOrder: guessDateOrder(dateSamples) };
 }
 
 export interface SalesProgress {
@@ -66,6 +69,8 @@ export interface SalesProgress {
   receiptsCreated: number;
   receiptsAlreadyImported: number;
   revenueCents: number;
+  refundsCreated: number;
+  refundedCents: number;
   errors: { row_number: number; message: string }[];
   errorCount: number;
   warnings: { row_number: number; message: string }[];
@@ -102,7 +107,7 @@ export async function runSalesImport(opts: {
   onProgress: (p: SalesProgress) => void;
 }): Promise<SalesProgress> {
   const progress: SalesProgress = {
-    linesSent: 0, receiptsCreated: 0, receiptsAlreadyImported: 0, revenueCents: 0, errors: [], errorCount: 0, warnings: [], done: false,
+    linesSent: 0, receiptsCreated: 0, receiptsAlreadyImported: 0, revenueCents: 0, refundsCreated: 0, refundedCents: 0, errors: [], errorCount: 0, warnings: [], done: false,
   };
   const all = await readAll(opts.source, false);
   const cell = (row: string[], f: SalesField) => {
@@ -126,6 +131,8 @@ export async function runSalesImport(opts: {
     progress.receiptsCreated += res.receipts_created;
     progress.receiptsAlreadyImported += res.receipts_already_imported;
     progress.revenueCents += res.revenue_cents;
+    progress.refundsCreated += res.refunds_created ?? 0;
+    progress.refundedCents += res.refunded_cents ?? 0;
     progress.errorCount += res.errors.length;
     if (progress.errors.length < 2000) progress.errors.push(...res.errors.slice(0, 2000 - progress.errors.length));
     if (progress.warnings.length < 2000) progress.warnings.push(...res.warnings.slice(0, 2000 - progress.warnings.length));
@@ -162,4 +169,5 @@ export const SALES_TEMPLATE_CSV = [
   '28/11/2026,R-1001,2100000000012,Greenfield Tomatoes 1kg,2,3600,0,MoMo',
   '28/11/2026,R-1001,,Golden Rice 5kg,1,12600,600,MoMo',
   '28/11/2026,R-1002,2100000000029,Greenfield Tomatoes Organic 1kg,1,5800,0,Cash',
+  '28/11/2026,R-1003,2100000000012,Greenfield Tomatoes 1kg,-1,3600,0,MoMo',
 ].join('\n');

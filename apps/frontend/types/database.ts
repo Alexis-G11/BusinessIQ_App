@@ -58,6 +58,7 @@ export interface Business {
   subscription_status: SubscriptionStatus;
   trial_started_at: string | null;
   trial_ends_at: string | null;
+  deletion_scheduled_for?: string | null;
   created_at: string;
   updated_at: string;
 }

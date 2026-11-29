@@ -24,7 +24,7 @@ export default function HelpScreen() {
       { title: 'Creating a sale', content: 'Tap "New Sale" on the Sales page. Add products to the cart by searching or tapping them. Apply discounts or tax as needed, select a payment method, and complete the transaction.' },
       { title: 'Applying discounts', content: 'In the sale cart, enter a discount amount before completing the sale. The discount is subtracted from the subtotal before tax is applied.' },
       { title: 'Processing payments', content: 'Choose from cash, card, bank transfer, or mobile money. If the customer pays less than the total, the sale is marked as pending. You can record additional payments later.' },
-      { title: 'Handling refunds', content: 'Currently, refunds can be tracked by recording a payment to the customer. A dedicated refund flow is coming in a future update.' },
+      { title: 'Handling refunds', content: 'Refunds from your till are recorded when you upload your sales: a line with a minus quantity or amount, or marked as a refund or return, puts the goods back in stock, takes the money back out of the till or MoMo, and lowers your revenue and profit. A receipt where a customer returns one item and buys another becomes one sale and one refund.' },
     ]},
     { title: 'Expenses', desc: 'Tracking and managing expenses', topics: [
       { title: 'Recording an expense', content: 'Go to Expenses and tap "Add Expense". Enter a description, category, amount, payment method, and date. The expense will appear on your dashboard and reports immediately.' },
