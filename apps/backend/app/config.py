@@ -1,4 +1,6 @@
-from pydantic import field_validator
+import os
+
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,7 +12,12 @@ class Settings(BaseSettings):
     )
 
     # --- App ---
-    environment: str = "development"  # development | staging | production
+    # development | staging | production. On a hosting platform (Render sets RENDER,
+    # Cloud Run sets K_SERVICE) it is production unless ENVIRONMENT says otherwise, so a
+    # forgotten setting can never expose the API explorer or debug logging to the public.
+    environment: str = Field(
+        default_factory=lambda: "production" if (os.environ.get("RENDER") or os.environ.get("K_SERVICE")) else "development"
+    )
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8081,http://localhost:19006"
 
     # --- Database (Supabase Postgres) ---
@@ -41,8 +48,16 @@ class Settings(BaseSettings):
     stripe_connect_webhook_secret: str | None = None  # only if you add Stripe Connect
 
     # --- AI assistant ---
+    # Provider: "gemini", "anthropic", or "auto" (Gemini when GEMINI_API_KEY is set,
+    # otherwise Anthropic when ANTHROPIC_API_KEY is set).
+    ai_provider: str = "auto"
     anthropic_api_key: str | None = None
     anthropic_model: str = "claude-sonnet-5-5"
+    gemini_api_key: str | None = None
+    # "-latest" aliases follow Google's newest Flash models, so a retired model never
+    # breaks the assistant. The lighter model is tried when the main one is rate-limited.
+    gemini_model: str = "gemini-flash-latest"
+    gemini_fallback_model: str = "gemini-flash-lite-latest"
     ai_daily_message_limit: int = 100  # per user per day
 
     # --- Platform owner ---
@@ -59,6 +74,18 @@ class Settings(BaseSettings):
         if v not in {"development", "staging", "production"}:
             raise ValueError("environment must be development, staging or production")
         return v
+
+    @property
+    def ai_backend(self) -> str | None:
+        """Which AI service the assistant uses, or None when none is configured."""
+        choice = (self.ai_provider or "auto").lower()
+        if choice == "gemini":
+            return "gemini" if self.gemini_api_key else None
+        if choice == "anthropic":
+            return "anthropic" if self.anthropic_api_key else None
+        if self.gemini_api_key:
+            return "gemini"
+        return "anthropic" if self.anthropic_api_key else None
 
     @property
     def is_production(self) -> bool:

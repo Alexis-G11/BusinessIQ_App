@@ -1,5 +1,23 @@
 # BusinessIQ Changelog
 
+## 2026-11-30 — Assistant on Google Gemini
+
+- The assistant can run on **Google Gemini** (free tier) as well as Claude. Set `GEMINI_API_KEY` on the server and it is used automatically; `AI_PROVIDER` (`auto` | `gemini` | `anthropic`) forces a choice. Default model `gemini-flash-latest` (follows Google's newest Flash model), falling back to `gemini-flash-lite-latest` when the free limit is hit; both can be changed with `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL`.
+- Same rules on both: read-only tools scoped to the active business, figures only from the tools, per-user daily message limit. Gemini is called over its REST API (`app/services/ai_gemini.py`), no extra library.
+- The assistant may now also give general business advice (pricing, stock, marketing, cash flow), saying when advice is general rather than from the shop's records.
+- Tests: `tests/test_ai_gemini.py` (simulated Gemini: tool call, thought signatures, fallback, rate limit) and `tests/integration/test_assistant_gemini_db.py` (chat endpoint on a real database).
+
+## 2026-11-30 — Pilot audit fixes
+
+Full report: `docs/PILOT_AUDIT.md`.
+
+- **Business separation test** (`tests/integration/test_tenant_isolation_db.py`): a second business tries 33 ways to read, change or use the first business's records; all are refused.
+- **Browser table access closed** (migration `b3d5f7a9c1e2`): staff could edit their own shop's records directly through Supabase's table API, skipping role checks. The browser roles now have no table access; the app only uses the API.
+- **100 people at once without errors:** the dashboard no longer empties the database connection pool (shared cap on its parallel queries, and its idle connection is returned). Before: 3% errors and 30 s waits; after: none. Pool size can be set with `DB_POOL_SIZE` / `DB_MAX_OVERFLOW`.
+- **Production by default on Render and Cloud Run**, so a missing `ENVIRONMENT` setting can't publish the API explorer or debug logs.
+- **Team menu** opens the working team page (Settings → Team); the old page redirects there.
+- **Packages:** `cryptography` 50.0.0 (6 advisories fixed); 11 of 17 frontend advisories fixed.
+
 ## 2026-11-30 — Setup guide and data check
 
 - **Setup guide** (menu: Setup guide; also linked from Help): a step-by-step manual for an owner setting up alone. It covers what to have ready, adding products (units and cost per unit), counting opening stock, money owed, the daily, weekly and monthly routine, what to do without internet, how to fix mistakes, and when each number becomes reliable.

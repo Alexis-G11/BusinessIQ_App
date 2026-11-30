@@ -117,7 +117,7 @@ export default function AIAssistantScreen() {
         {disabled && (
           <View style={styles.notice}>
             <Text style={styles.noticeText}>
-              The assistant isn’t switched on for this workspace yet. An administrator needs to add an Anthropic API key to the server (see the setup guide).
+              The assistant isn’t switched on for this workspace yet. An administrator needs to add a Gemini API key (GEMINI_API_KEY) to the server settings.
             </Text>
           </View>
         )}

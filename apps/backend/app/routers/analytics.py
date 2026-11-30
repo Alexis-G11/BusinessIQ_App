@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import Numeric, and_, case, cast, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import AsyncSessionLocal, engine, get_db
+from app.database import POOL_CAPACITY, AsyncSessionLocal, engine, get_db
 from app.models.accounting import Account, JournalEntry, JournalLine
 from app.models.customer import Customer
 from app.models.organization import Organization
@@ -300,12 +300,17 @@ async def dashboard(
     """
     return await build_dashboard(
         db, ctx, days, start=from_date, end=to_date, category_id=category_id, granularity=granularity,
+        release_connection=True,
     )
 
 
 MAX_RANGE_DAYS = 731
 FANOUT_CONCURRENCY = 6     # connections one dashboard may use at once
 QUERY_TIMEOUT_SECONDS = 45
+# Connections all dashboards in this worker may use at once. The rest of the pool stays
+# free for everything else (sales, lists, sign-in), so a rush of people opening the
+# dashboard queues for a moment instead of starving the app and timing out.
+_FANOUT_SHARED = asyncio.Semaphore(max(2, POOL_CAPACITY - 5))
 
 
 _READ_ENGINE = engine.execution_options(isolation_level="AUTOCOMMIT")
@@ -332,7 +337,7 @@ class _Fanout:
 
     def __call__(self, work):
         async def run():
-            async with self._limit:
+            async with self._limit, _FANOUT_SHARED:
                 # Read-only: autocommit skips the BEGIN/ROLLBACK round trips.
                 async with AsyncSessionLocal(bind=_READ_ENGINE) as session:
                     return await asyncio.wait_for(work(session), QUERY_TIMEOUT_SECONDS)
@@ -506,6 +511,7 @@ async def _build_dashboard(
     granularity: str = "auto",
     period: str | None = None,
     fan: _Fanout,
+    release_connection: bool = False,
 ) -> dict:
     org_id = ctx.organization_id
     # Analytics must never hang a request or hold the database: cap each statement.
@@ -582,6 +588,10 @@ async def _build_dashboard(
     )
     if filtered:
         prod_stmt = prod_stmt.where(Product.category_id == category_id)
+    if release_connection:
+        # The request's own connection is not needed past this point: hand it back to the
+        # pool while the parallel queries run, so it is not held idle. (Read-only so far.)
+        await db.commit()
     t_daily = fan(lambda s: _daily_pl(s, org_id, fetch_from, end))
     t_prod = fan(lambda s: s.execute(prod_stmt))
     t_lines = fan(lambda s: _line_daily(s, org_id, fetch_from, end, category_id))

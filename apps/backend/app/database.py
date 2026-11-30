@@ -1,4 +1,5 @@
 import time
+import os
 import uuid
 from urllib.parse import urlparse
 
@@ -26,6 +27,13 @@ if TRANSACTION_POOLER:
 else:
     _connect_args = {"statement_cache_size": 200}
 
+# Connections per worker process. Each worker keeps its own pool, so the database sees
+# up to workers x (POOL_SIZE + MAX_OVERFLOW). Supabase's pooler allows far more clients
+# than that, but its free database has a small direct-connection limit, hence modest numbers.
+POOL_SIZE = int(os.environ.get("DB_POOL_SIZE", "10"))
+MAX_OVERFLOW = int(os.environ.get("DB_MAX_OVERFLOW", "5"))
+POOL_CAPACITY = POOL_SIZE + MAX_OVERFLOW
+
 engine = create_async_engine(
     settings.database_url,
     # Liveness is checked only for connections that sat idle (see below), so busy
@@ -34,8 +42,8 @@ engine = create_async_engine(
     # Opening a connection costs ~25 round trips (TLS, auth, type lookup), so keep
     # connections for a long time rather than reconnecting every few minutes.
     pool_recycle=1800,
-    pool_size=10,
-    max_overflow=5,
+    pool_size=POOL_SIZE,
+    max_overflow=MAX_OVERFLOW,
     pool_timeout=30,
     connect_args=_connect_args,
 )

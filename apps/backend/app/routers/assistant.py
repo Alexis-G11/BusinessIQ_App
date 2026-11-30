@@ -1,4 +1,4 @@
-"""AI business assistant (Claude with read-only business tools).
+"""AI business assistant (Gemini or Claude, with read-only business tools).
 
 Design rules (SRS FR-AI-001..008):
 * The model never touches the database. It can only call the tools below, each
@@ -10,6 +10,8 @@ Design rules (SRS FR-AI-001..008):
 """
 import json
 import logging
+
+import httpx
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal
@@ -282,6 +284,7 @@ How to answer:
 - State the period and currency for numbers you give (e.g. "Revenue for 1–28 Nov 2026 was RWF 1,250,000").
 - Write every amount with thousands separators and the currency's usual decimals: RWF and other currencies without cents as whole numbers (RWF 1,500); USD, LRD and other currencies with cents with two decimals (USD 1,500.00).
 - Label clearly what is actual (from the books), what is a forecast (with its range) and what is your recommendation.
+- You may also answer general business questions (pricing, stock management, marketing, cash flow, bookkeeping terms, growing a small shop) from general knowledge. Say when advice is general rather than based on their records, and connect it to their figures when the tools can.
 - Write for a busy business owner, not an accountant: short paragraphs or a few bullets, plain words, explain any accounting term you use.
 - Answer in the same language the user writes in.
 - You can only read data. If asked to record, change or delete something, explain where to do it in BusinessIQ (Sales & POS, Expenses, Purchases, Payments, Products, Inventory).
@@ -322,7 +325,7 @@ def _client():
     if not settings.anthropic_api_key:
         raise HTTPException(
             status_code=503,
-            detail="The AI assistant isn't switched on yet. Add ANTHROPIC_API_KEY to the server settings.",
+            detail="The AI assistant isn't switched on yet. Add GEMINI_API_KEY (or ANTHROPIC_API_KEY) to the server settings.",
         )
     import anthropic
 
@@ -344,10 +347,12 @@ def _block_dict(block) -> dict:
 
 @router.get("/status")
 async def assistant_status(ctx: OrgContext = Depends(require_permission("ai.use"))):
+    backend = settings.ai_backend
     return {
-        "enabled": bool(settings.anthropic_api_key),
+        "enabled": backend is not None,
         "daily_limit": settings.ai_daily_message_limit,
-        "model": settings.anthropic_model,
+        "provider": backend,
+        "model": settings.gemini_model if backend == "gemini" else settings.anthropic_model,
     }
 
 
@@ -359,7 +364,12 @@ async def chat(
 ):
     if body.messages[-1].role != "user":
         raise HTTPException(status_code=422, detail="The last message must come from the user")
-    client = _client()
+    backend = settings.ai_backend
+    if backend is None:
+        raise HTTPException(
+            status_code=503,
+            detail="The AI assistant isn't switched on yet. Add GEMINI_API_KEY (or ANTHROPIC_API_KEY) to the server settings.",
+        )
     check_user_limit("assistant", str(ctx.user.id))
     today = await business_today(db, ctx.organization_id)
     remaining = await _consume_quota(db, ctx, today)
@@ -373,6 +383,10 @@ async def chat(
     while messages and messages[0]["role"] != "user":
         messages.pop(0)
 
+    if backend == "gemini":
+        return await _chat_gemini(system, messages, ctx, db, remaining)
+
+    client = _client()
     tools_used: list[ToolUse] = []
     import anthropic
 
@@ -420,4 +434,43 @@ async def chat(
         tools_used=tools_used,
         messages_remaining_today=remaining,
         model=settings.anthropic_model,
+    )
+
+
+async def _run_tool_text(name: str, args: dict, ctx: OrgContext, db: AsyncSession) -> str:
+    """Run one tool and return its result as text for the model (errors included)."""
+    try:
+        output = await run_tool(name, args, ctx, db)
+        return json.dumps(output, default=str)[:MAX_TOOL_RESULT_CHARS]
+    except ToolInputError as exc:
+        return json.dumps({"error": str(exc)})
+    except HTTPException as exc:
+        return json.dumps({"error": str(exc.detail)})
+
+
+async def _chat_gemini(system: str, messages: list[dict], ctx: OrgContext, db: AsyncSession, remaining: int) -> ChatResponse:
+    from app.services.ai_gemini import GeminiBusy, GeminiError, gemini_chat
+
+    try:
+        reply, used, model = await gemini_chat(
+            system, messages, TOOLS, lambda name, args: _run_tool_text(name, args, ctx, db), MAX_TOOL_ROUNDS,
+        )
+    except GeminiBusy as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="The free AI service is busy or has reached its limit for now. Please try again in a minute.",
+        ) from exc
+    except (GeminiError, httpx.HTTPError) as exc:
+        logger.warning("Assistant Gemini error: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Could not reach the AI service. Please try again.") from exc
+    if not reply:
+        reply = (
+            "That question needed more steps than I can take at once. Try asking something more specific."
+            if used else "I couldn't produce an answer. Please rephrase your question."
+        )
+    return ChatResponse(
+        reply=reply,
+        tools_used=[ToolUse(name=n, input=a) for n, a in used],
+        messages_remaining_today=remaining,
+        model=model,
     )
