@@ -32,6 +32,7 @@ from app.permissions import OrgContext, require_permission
 from app.routers import reports as reports_router
 from app.routers.analytics import build_dashboard, business_today, stock_alerts
 from app.security import check_user_limit
+from app.services.monitor import record_problem
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
@@ -425,6 +426,8 @@ async def chat(
             messages.append({"role": "user", "content": results})
     except anthropic.APIStatusError as exc:
         logger.warning("Assistant upstream error %s", exc.status_code)
+        await record_problem("server", "assistant (Claude)", f"ai_{exc.status_code}", "AI service error",
+                             organization_id=ctx.organization_id, user_id=ctx.user.id)
         raise HTTPException(status_code=502, detail="The AI service is busy. Please try again in a moment.") from exc
     except anthropic.APIConnectionError as exc:
         raise HTTPException(status_code=502, detail="Could not reach the AI service. Please try again.") from exc
@@ -456,12 +459,16 @@ async def _chat_gemini(system: str, messages: list[dict], ctx: OrgContext, db: A
             system, messages, TOOLS, lambda name, args: _run_tool_text(name, args, ctx, db), MAX_TOOL_ROUNDS,
         )
     except GeminiBusy as exc:
+        await record_problem("server", "assistant (Gemini)", "ai_busy", "Free AI limit reached on every model",
+                             organization_id=ctx.organization_id, user_id=ctx.user.id)
         raise HTTPException(
             status_code=503,
             detail="The free AI service is busy or has reached its limit for now. Please try again in a minute.",
         ) from exc
     except (GeminiError, httpx.HTTPError) as exc:
         logger.warning("Assistant Gemini error: %s", type(exc).__name__)
+        await record_problem("server", "assistant (Gemini)", "ai_error", f"{type(exc).__name__}: {exc}",
+                             organization_id=ctx.organization_id, user_id=ctx.user.id)
         raise HTTPException(status_code=502, detail="Could not reach the AI service. Please try again.") from exc
     if not reply:
         reply = (

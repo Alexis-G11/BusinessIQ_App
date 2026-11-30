@@ -13,6 +13,7 @@ from app.database import AsyncSessionLocal, engine, get_db
 from app.services.business_data import purge_loop
 from app.routers import (
     analytics,
+    monitor,
     assistant,
     audit,
     auth,
@@ -81,6 +82,13 @@ app.add_middleware(
 async def unhandled_exception_handler(request: Request, exc: Exception):
     # Log the full error for us; give the caller nothing that leaks internals.
     logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    from app.services.monitor import record_problem
+
+    route = getattr(request.scope.get("route"), "path", None) or request.url.path
+    await record_problem(
+        "server", f"{request.method} {route}", type(exc).__name__, str(exc),
+        organization_id=request.headers.get("x-organization-id"),
+    )
     response = JSONResponse(status_code=500, content={"detail": "Internal server error"})
     # Server errors bypass the CORS middleware; without this header the browser
     # hides the real error and only says "Failed to fetch".
@@ -133,5 +141,6 @@ app.include_router(analytics.router)
 app.include_router(assistant.router)
 app.include_router(billing.router)
 app.include_router(feedback.router)
+app.include_router(monitor.router)
 app.include_router(business_data.router)
 app.include_router(currencies.router)

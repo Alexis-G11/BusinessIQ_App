@@ -1,5 +1,12 @@
 # BusinessIQ Changelog
 
+## 2026-11-30 — Pilot monitor
+
+- **Pilot monitor** (menu → Owner → Pilot monitor, only for emails in `PLATFORM_ADMIN_EMAILS`): every shop with its status (active today, quiet, inactive, not started), last activity, staff, products, records this week, days with sales, what its records still need (from the data check), assistant use, problems this week and problem reports waiting; plus the 50 most recent problems.
+- **Problems are recorded automatically** (`app_problems`, migration `c8e1a4f6b2d9`): server crashes, AI failures, and from the web app: screen crashes, requests that fail or can't reach the server, and requests slower than 15 s (except AI answers and uploads). Repeats count on one row per day. Messages are scrubbed of emails, amounts, phone numbers, tokens, passwords and database values; form contents are never sent.
+- A crashed page now shows "This page stopped working… Try again" instead of a blank screen, and reports itself.
+- Tests: `tests/test_monitor_scrub.py`, `tests/integration/test_pilot_monitor_db.py`.
+
 ## 2026-11-30 — Database upgrades work from IPv4-only hosts
 
 - Render can't reach Supabase's direct database address (`db.<project>.supabase.co`), which is IPv6-only, so the start-up upgrade failed with "Network is unreachable" and the deploy stopped. Upgrades now try the direct address, then the pooler from `DATABASE_URL` in session mode (port 5432, IPv4), then the pooler as the app uses it, each with a 10-second timeout, and log which address they used (never the password).

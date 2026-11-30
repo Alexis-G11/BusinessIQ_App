@@ -1034,10 +1034,14 @@ async def data_check(
     db: AsyncSession = Depends(get_db),
 ):
     """Record-keeping mistakes that would make the numbers wrong, with where to fix them."""
+    return await gather_data_check(db, ctx.organization_id)
+
+
+async def gather_data_check(db: AsyncSession, org_id: uuid.UUID) -> dict:
+    """The data check for one business (also used by the owner's pilot monitor)."""
     from app.models.inventory import InventoryTransaction
     from app.services.data_check import Facts, build_checks
 
-    org_id = ctx.organization_id
     org = await db.get(Organization, org_id)
     main_ccy = (org.currency if org else None) or ""
     today = await business_today(db, org_id)

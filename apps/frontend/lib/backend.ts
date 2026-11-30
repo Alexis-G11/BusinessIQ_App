@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import { emitDataChanged, onDataChanged } from '@/lib/events';
+import { noteRequest, setMonitorBusiness } from '@/lib/monitor';
 import type { SubscriptionStatus } from '@/types';
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL?.replace(/\/+$/, '');
@@ -191,18 +192,23 @@ async function sendRequest<T>(
   if (options.organizationId) headers['X-Organization-Id'] = options.organizationId;
   if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
 
+  const method = options.method ?? 'GET';
+  setMonitorBusiness(options.organizationId);
+  const started = Date.now();
   let response: Response;
   try {
     response = await fetch(`${API_URL}/api/v1${path}`, {
-      method: options.method ?? 'GET',
+      method,
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: options.signal,
     });
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') throw error;
+    noteRequest(method, path, 0, Date.now() - started);
     throw new BackendError('Cannot reach the BusinessIQ API. Check the API URL and that the backend is running.', 0);
   }
+  noteRequest(method, path, response.status, Date.now() - started);
 
   const text = await response.text();
   let result: unknown;
@@ -931,7 +937,44 @@ export const backendFeedbackApi = {
   adminExport(): Promise<unknown> {
     return backendRequest('/admin/feedback/export', { fresh: true });
   },
+  pilot(): Promise<PilotOverview> {
+    return backendRequest('/admin/pilot', { fresh: true });
+  },
 };
+
+export interface PilotShop {
+  id: string;
+  name: string;
+  created_at: string;
+  status: 'active' | 'quiet' | 'inactive' | 'not started';
+  last_activity_at: string | null;
+  members: number;
+  products: number;
+  entries_last_7_days: number;
+  days_with_sales: number | null;
+  to_fix: string[];
+  assistant_messages_last_7_days: number;
+  errors_last_7_days: number;
+  open_problem_reports: number;
+}
+
+export interface PilotProblem {
+  source: 'server' | 'app';
+  where: string;
+  kind: string;
+  message: string;
+  count: number;
+  shop: string | null;
+  first_seen_at: string;
+  last_seen_at: string;
+}
+
+export interface PilotOverview {
+  as_of: string;
+  summary: { shops: number; active_today: number; errors_last_7_days: number; open_problem_reports: number };
+  shops: PilotShop[];
+  problems: PilotProblem[];
+}
 
 // ---------------------------------------------------------------------------
 // Your data: download everything, delete the business

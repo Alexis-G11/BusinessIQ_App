@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { useRouter, usePathname } from 'expo-router';
 import { Logo } from '@/components/brand/Logo';
-import { navSections } from '@/lib/navigation';
+import { navSections as baseSections } from '@/lib/navigation';
+import { backendFeedbackApi } from '@/lib/backend';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 import * as LucideIcons from 'lucide-react-native';
 
@@ -12,9 +13,34 @@ interface SidebarProps {
   onNavigate?: () => void;
 }
 
+// Whether the signed-in person is the BusinessIQ owner (PLATFORM_ADMIN_EMAILS); asked once.
+let ownerCheck: Promise<boolean> | null = null;
+function isPlatformOwner(): Promise<boolean> {
+  ownerCheck ??= backendFeedbackApi.status().then((s) => s.is_platform_admin).catch(() => {
+    ownerCheck = null;
+    return false;
+  });
+  return ownerCheck;
+}
+
+const OWNER_SECTION = {
+  label: 'Owner',
+  items: [
+    { label: 'Pilot monitor', href: '/(app)/admin-monitor', icon: 'Radar' },
+    { label: 'Customer feedback', href: '/(app)/admin-feedback', icon: 'MessageSquareText' },
+  ],
+};
+
 export function Sidebar({ collapsed, onToggle, onNavigate }: SidebarProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const [owner, setOwner] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void isPlatformOwner().then((v) => { if (alive) setOwner(v); });
+    return () => { alive = false; };
+  }, []);
+  const navSections = useMemo(() => (owner ? [...baseSections, OWNER_SECTION] : baseSections), [owner]);
 
   const renderIcon = (iconName: string, size: number, color: string) => {
     const Icon = (LucideIcons as any)[iconName];
