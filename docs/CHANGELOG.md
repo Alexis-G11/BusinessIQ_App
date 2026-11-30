@@ -1,5 +1,9 @@
 # BusinessIQ Changelog
 
+## 2026-12-01 — Assistant rides out Gemini's "high demand" errors
+
+- Google returns 503 UNAVAILABLE ("This model is currently experiencing high demand") during spikes. The assistant now treats that, and other temporary server errors, like a rate limit: it retries the same model once after 1.5 s, then the lighter fallback model, then other Flash models the key can use. Only if all are busy does the owner see "busy, try again in a minute".
+
 ## 2026-12-01 — Assistant: clearer Gemini failures, automatic model choice
 
 - "Could not reach the AI service" hid the real reason. Now: the key is cleaned of stray spaces and quotes; if a model name isn't available to the key (Google renames and retires models often), the assistant asks Google which Flash models the key can use and picks the newest stable one; a refused key gives its own message ("Google refused its key"); Google's exact reason is logged and recorded in the Pilot monitor.

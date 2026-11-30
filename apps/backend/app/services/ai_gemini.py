@@ -4,6 +4,7 @@ Same contract as the Claude path: the model sees the read-only business tools an
 assistant runs them; the model never touches the database. Tool results are passed
 back as data.
 """
+import asyncio
 import json
 import logging
 import re
@@ -17,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 LIST_API = "https://generativelanguage.googleapis.com/v1beta/models"
+RETRY_DELAY_SECONDS = 1.5
 _SCHEMA_KEYS = {"type", "description", "enum", "properties", "required", "items", "minimum", "maximum", "format"}
 
 
@@ -79,7 +81,8 @@ async def _generate(client: httpx.AsyncClient, model: str, body: dict) -> dict:
     status, message = _google_error(r)
     # Never log the key; Google's message explains model and permission problems.
     logger.warning("Gemini %s returned %s %s: %s", model, r.status_code, status, message)
-    if r.status_code == 429:
+    if r.status_code == 429 or r.status_code in (500, 502, 503, 504):
+        # Rate limit, or Google's model overloaded ("high demand"): temporary, try again or elsewhere.
         raise GeminiBusy(model)
     if r.status_code == 404:
         raise _ModelMissing(model)
@@ -154,18 +157,27 @@ async def gemini_chat(
                     continue
                 tried.add(candidate_model)
                 try:
-                    data = await _generate(client, candidate_model, body)
+                    try:
+                        data = await _generate(client, candidate_model, body)
+                    except GeminiBusy:
+                        # Overload spikes usually pass within seconds: one short retry first.
+                        await asyncio.sleep(RETRY_DELAY_SECONDS)
+                        data = await _generate(client, candidate_model, body)
                     model = candidate_model
                     break
                 except GeminiBusy:
                     busy = True
-                    logger.info("Gemini %s rate-limited; trying the next model", candidate_model)
+                    logger.info("Gemini %s busy; trying the next model", candidate_model)
                 except _ModelMissing:
                     logger.info("Gemini model %s is not available to this key", candidate_model)
-                if not queue and not discovered and not busy:
+                if not queue and not discovered:
                     # The configured names don't work (renamed or retired): use what the key offers.
+                    # Busy or unavailable everywhere we tried: other models have their own capacity and limits.
                     discovered = True
-                    queue = [m for m in await _discover_models(client) if m not in tried]
+                    try:
+                        queue = [m for m in await _discover_models(client) if m not in tried]
+                    except GeminiError:
+                        queue = []
                     models = models + [m for m in queue if m not in models]
             if data is None:
                 if busy:

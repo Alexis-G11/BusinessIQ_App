@@ -22,6 +22,8 @@ def _fake(monkeypatch, handler):
     monkeypatch.setattr(settings, "gemini_api_key", "test-key")
     monkeypatch.setattr(settings, "gemini_model", "main-model")
     monkeypatch.setattr(settings, "gemini_fallback_model", "lite-model")
+    monkeypatch.setattr(ai_gemini, "RETRY_DELAY_SECONDS", 0)
+    monkeypatch.setattr(ai_gemini, "_discovered", None)
 
 
 def test_tool_schemas_are_gemini_safe():
@@ -133,3 +135,45 @@ def test_other_errors_carry_googles_reason(monkeypatch):
     with pytest.raises(ai_gemini.GeminiError) as exc:
         asyncio.run(gemini_chat("s", [{"role": "user", "content": "hi"}], TOOLS, None, 6))
     assert "FAILED_PRECONDITION" in str(exc.value) and "location" in str(exc.value)
+
+
+HIGH_DEMAND = {"error": {"code": 503, "status": "UNAVAILABLE",
+               "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later."}}
+
+
+def test_high_demand_is_retried_once(monkeypatch):
+    calls = []
+
+    def handler(req):
+        calls.append(req.url.path)
+        if len(calls) == 1:
+            return httpx.Response(503, json=HIGH_DEMAND)
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "Reorder rice."}]}}]})
+
+    _fake(monkeypatch, handler)
+    reply, _, model = asyncio.run(gemini_chat("s", [{"role": "user", "content": "reorder?"}], TOOLS, None, 6))
+    assert (reply, model) == ("Reorder rice.", "main-model") and len(calls) == 2
+
+
+def test_high_demand_everywhere_moves_to_other_models(monkeypatch):
+    def handler(req):
+        if req.method == "GET":
+            return httpx.Response(200, json={"models": [{"name": "models/gemini-3.5-flash", "supportedGenerationMethods": ["generateContent"]}]})
+        if "gemini-3.5-flash:" in req.url.path:
+            return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "OK"}]}}]})
+        return httpx.Response(503, json=HIGH_DEMAND)
+
+    _fake(monkeypatch, handler)
+    reply, _, model = asyncio.run(gemini_chat("s", [{"role": "user", "content": "hi"}], TOOLS, None, 6))
+    assert (reply, model) == ("OK", "gemini-3.5-flash")
+
+
+def test_high_demand_on_every_model_is_reported_busy(monkeypatch):
+    def handler(req):
+        if req.method == "GET":
+            return httpx.Response(200, json={"models": []})
+        return httpx.Response(503, json=HIGH_DEMAND)
+
+    _fake(monkeypatch, handler)
+    with pytest.raises(GeminiBusy):
+        asyncio.run(gemini_chat("s", [{"role": "user", "content": "hi"}], TOOLS, None, 6))
