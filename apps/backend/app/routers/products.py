@@ -1,3 +1,4 @@
+import dataclasses
 import hashlib
 import json
 import uuid
@@ -19,6 +20,7 @@ from app.models.supplier import Supplier
 from app.models.accounting import Account
 from app.models.organization import Organization
 from app.money import validate_currency_precision
+from app.services.currency import Converter
 from app.permissions import OrgContext, require_permission
 from app.security import check_user_limit
 from app.services.accounting.journal_service import JournalLineInput, create_and_post_journal_entry
@@ -47,6 +49,7 @@ class ProductCreate(BaseModel):
     supplier_id: uuid.UUID | None = None
     cost_price_cents: int = Field(default=0, ge=0)
     selling_price_cents: int = Field(ge=0)
+    price_currency: str | None = Field(default=None, max_length=3)  # None = main currency
     reorder_level: int = Field(default=5, ge=0)
     initial_stock: int = Field(default=0, ge=0)
 
@@ -62,6 +65,7 @@ class ProductUpdate(BaseModel):
     supplier_id: uuid.UUID | None = None
     cost_price_cents: int | None = Field(default=None, ge=0)
     selling_price_cents: int | None = Field(default=None, ge=0)
+    price_currency: str | None = Field(default=None, max_length=3)
     reorder_level: int | None = Field(default=None, ge=0)
     is_active: bool | None = None
 
@@ -79,6 +83,7 @@ class ProductOut(BaseModel):
     supplier_id: uuid.UUID | None
     cost_price_cents: int
     selling_price_cents: int
+    price_currency: str | None = None
     stock_quantity: int
     reorder_level: int
     is_active: bool
@@ -200,9 +205,11 @@ async def create_product(
     ctx: OrgContext = Depends(require_permission("products.manage")),
     db: AsyncSession = Depends(get_db),
 ):
+    conv = await Converter.for_org(db, await db.get(Organization, ctx.organization_id))
+    body.price_currency = conv.check(body.price_currency)
     try:
         validate_currency_precision(body.cost_price_cents, ctx.currency_exponent)
-        validate_currency_precision(body.selling_price_cents, ctx.currency_exponent)
+        validate_currency_precision(body.selling_price_cents, conv.exponent(body.price_currency))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -324,6 +331,9 @@ class ImportRowIn(BaseModel):
 
 class ImportBatchIn(BaseModel):
     mode: Literal["create_or_update", "create_only"] = "create_or_update"
+    # Prices in the file are in this currency (None = main). Selling prices stay in it;
+    # cost prices are converted to the main currency at today's rate.
+    price_currency: str | None = Field(default=None, max_length=3)
     rows: list[ImportRowIn] = Field(min_length=1, max_length=MAX_BATCH)
 
 
@@ -368,7 +378,11 @@ async def import_products(
       products: already-imported rows are reported as skipped.
     """
     check_user_limit("import", str(ctx.user.id))
-    exponent = ctx.currency_exponent
+    org = await db.get(Organization, ctx.organization_id)
+    conv = await Converter.for_org(db, org)
+    file_currency = conv.check(body.price_currency)
+    exponent = conv.exponent(file_currency)
+    cost_day = datetime.now(ZoneInfo(org.timezone or "UTC")).date()
     errors: dict[int, str] = {}
     warnings: list[ImportRowError] = []
     parsed: list[ImportRow] = []
@@ -379,6 +393,15 @@ async def import_products(
             errors[raw.row_number] = str(exc)
     errors.update(find_in_batch_duplicates(parsed))
     rows = [row for row in parsed if row.row_number not in errors]
+    if file_currency:
+        # Cost is kept in the main currency (it drives profit and stock value).
+        converted = []
+        for row in rows:
+            if row.cost_price_cents:
+                cost_main = (await conv.to_main(file_currency, row.cost_price_cents, cost_day)).main_cents
+                row = dataclasses.replace(row, cost_price_cents=cost_main)
+            converted.append(row)
+        rows = converted
 
     # Serialise imports per business so SKU/barcode uniqueness checks cannot race.
     await db.execute(
@@ -483,6 +506,7 @@ async def import_products(
                 match.cost_price_cents = row.cost_price_cents
             if row.selling_price_cents is not None:
                 match.selling_price_cents = row.selling_price_cents
+                match.price_currency = file_currency
             if row.reorder_level is not None:
                 match.reorder_level = row.reorder_level
             if row.is_active is not None:
@@ -508,6 +532,7 @@ async def import_products(
             category_id=category_id,
             cost_price_cents=row.cost_price_cents or 0,
             selling_price_cents=row.selling_price_cents,
+            price_currency=file_currency,
             reorder_level=row.reorder_level if row.reorder_level is not None else 5,
             stock_quantity=row.opening_stock,
             is_active=True if row.is_active is None else row.is_active,
@@ -599,13 +624,17 @@ async def update_product(
             validate_currency_precision(body.cost_price_cents, ctx.currency_exponent)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if body.selling_price_cents is not None:
-        try:
-            validate_currency_precision(body.selling_price_cents, ctx.currency_exponent)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
     product = await _get_product(db, ctx.organization_id, product_id)
     values = body.model_dump(exclude_unset=True)  # only what the caller actually sent
+    conv = await Converter.for_org(db, await db.get(Organization, ctx.organization_id))
+    if "price_currency" in values:
+        values["price_currency"] = conv.check(values["price_currency"])
+    price_currency = values.get("price_currency", product.price_currency)
+    if body.selling_price_cents is not None or "price_currency" in values:
+        try:
+            validate_currency_precision(values.get("selling_price_cents", product.selling_price_cents), conv.exponent(price_currency))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     for key in NON_NULLABLE & values.keys():
         if values[key] is None:

@@ -34,6 +34,8 @@ class Product(Base):
     unit: Mapped[str] = mapped_column(String, nullable=True)
     cost_price_cents: Mapped[int] = mapped_column(BigInteger, default=0)
     selling_price_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # Currency of selling_price_cents (None = the business's main currency). Cost is always in the main currency.
+    price_currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
     stock_quantity: Mapped[int] = mapped_column(BigInteger, default=0)
     reorder_level: Mapped[int] = mapped_column(Integer, default=5)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)

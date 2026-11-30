@@ -1,6 +1,7 @@
 import uuid
 from datetime import date, datetime
-from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from decimal import Decimal
+from sqlalchemy import Numeric, BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import UUID
 from app.database import Base
@@ -30,6 +31,9 @@ class Purchase(Base):
     status: Mapped[str] = mapped_column(String, default="received")  # ordered|received|cancelled
     total_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
     amount_paid_cents: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(28, 14), nullable=True)
+    total_foreign_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String, nullable=True)
     note: Mapped[str] = mapped_column(Text, nullable=True)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=True)

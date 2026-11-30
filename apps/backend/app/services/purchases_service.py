@@ -1,3 +1,4 @@
+import dataclasses
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -19,6 +20,7 @@ from app.models.supplier import Supplier
 from app.money import cents_to_decimal, validate_currency_precision
 from app.services.accounting.journal_service import JournalLineInput, create_and_post_journal_entry
 from app.services.audit import record_audit_event
+from app.services.currency import Converter, record_movement
 from app.services.purchases_calc import (
     MAX_CENTS,
     MAX_QUANTITY,
@@ -73,22 +75,38 @@ async def create_purchase(
     purchase_date: date | None,
     note: str | None,
     idempotency_key: str,
+    currency: str | None = None,
 ) -> tuple[Purchase, bool]:
     existing = await _purchase_by_key(db, organization_id, idempotency_key)
     if existing is not None:
         return existing, False
 
     org = await db.scalar(select(Organization).where(Organization.id == organization_id))
+    conv = await Converter.for_org(db, org)
+    bill_currency = conv.check(currency)
     try:
-        validate_currency_precision(amount_paid_cents, org.currency_exponent)
+        validate_currency_precision(amount_paid_cents, conv.exponent(bill_currency))
         for item in items:
-            validate_currency_precision(item.unit_cost_cents, org.currency_exponent)
+            validate_currency_precision(item.unit_cost_cents, conv.exponent(bill_currency))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     today = datetime.now(ZoneInfo(org.timezone or "UTC")).date()
     purchase_day = purchase_date or today
     if purchase_day > today:
         raise HTTPException(status_code=422, detail="The purchase date cannot be in the future")
+    foreign_total = None
+    paid_money = await conv.to_main(bill_currency, amount_paid_cents, purchase_day)
+    bill_rate = None
+    if bill_currency:
+        # A supplier bill in another currency: costs go into stock in the main currency.
+        foreign_total = sum(item.quantity * item.unit_cost_cents for item in items)
+        bill_rate = await conv.rate(bill_currency, purchase_day)
+        items = [dataclasses.replace(item, unit_cost_cents=(await conv.to_main(bill_currency, item.unit_cost_cents, purchase_day)).main_cents)
+                 for item in items]
+        paid_in_full = amount_paid_cents == foreign_total
+        amount_paid_cents = paid_money.main_cents
+        if paid_in_full:
+            amount_paid_cents = paid_money.main_cents = sum(item.quantity * item.unit_cost_cents for item in items)
 
     if supplier_id is not None:
         supplier_exists = await db.scalar(
@@ -167,6 +185,9 @@ async def create_purchase(
         note=note,
         created_by=user_id,
         idempotency_key=idempotency_key,
+        currency=bill_currency,
+        exchange_rate=bill_rate,
+        total_foreign_cents=foreign_total,
     )
     db.add(purchase)
     await db.flush()
@@ -215,6 +236,9 @@ async def create_purchase(
             payment_date=purchase_day,
             note=note,
             created_by=user_id,
+            currency=paid_money.currency,
+            exchange_rate=paid_money.rate,
+            amount_foreign_cents=paid_money.foreign_cents,
         )
         db.add(payment)
         await db.flush()
@@ -226,6 +250,8 @@ async def create_purchase(
                 amount_cents=amount_paid_cents,
             )
         )
+        record_movement(db, organization_id, paid_money, method=payment_method, direction="out", day=purchase_day,
+                        source_type="purchase", source_id=purchase.id)
 
     cash_code = "1000" if payment_method == "cash" else "1010" if payment_method else None
     purchase_ledger = purchase_ledger_cents(total_cents, amount_paid_cents, cash_code)
@@ -288,6 +314,7 @@ async def record_supplier_payment(
     payment_date: date | None,
     note: str | None,
     idempotency_key: str,
+    currency: str | None = None,
 ) -> tuple[Payment, bool]:
     existing = await db.scalar(
         select(Payment).where(
@@ -309,14 +336,17 @@ async def record_supplier_payment(
     if supplier_exists is None:
         raise HTTPException(status_code=404, detail="Supplier not found")
     org = await db.scalar(select(Organization).where(Organization.id == organization_id))
+    conv = await Converter.for_org(db, org)
     try:
-        validate_currency_precision(amount_cents, org.currency_exponent)
+        validate_currency_precision(amount_cents, conv.exponent(currency))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     today = datetime.now(ZoneInfo(org.timezone or "UTC")).date()
     pay_day = payment_date or today
     if pay_day > today:
         raise HTTPException(status_code=422, detail="The payment date cannot be in the future")
+    money = await conv.to_main(currency, amount_cents, pay_day)
+    amount_cents = money.main_cents  # main currency from here on
     if amount_cents <= 0 or amount_cents > MAX_CENTS:
         raise HTTPException(status_code=422, detail="The payment amount is not valid")
     if purchase_id is not None and expense_id is not None:
@@ -405,6 +435,9 @@ async def record_supplier_payment(
         for expense in expenses
     ]
     open_items.sort(key=lambda item: (item[2], item[3], item[0][1]))
+    owed = sum(balance for _, balance, _, _ in open_items)
+    if money.currency and owed < amount_cents <= owed + 2 * conv.main_unit:
+        amount_cents = money.main_cents = owed  # rounding from the conversion, not an overpayment
     try:
         allocations = allocate_supplier_payment(
             [(reference, balance) for reference, balance, _, _ in open_items],
@@ -423,9 +456,14 @@ async def record_supplier_payment(
         note=note,
         created_by=user_id,
         idempotency_key=idempotency_key,
+        currency=money.currency,
+        exchange_rate=money.rate,
+        amount_foreign_cents=money.foreign_cents,
     )
     db.add(payment)
     await db.flush()
+    record_movement(db, organization_id, money, method=method, direction="out", day=pay_day,
+                    source_type="supplier_payment", source_id=payment.id)
     for (reference_type, reference_id), applied in allocations:
         resources[(reference_type, reference_id)].amount_paid_cents += applied
         db.add(

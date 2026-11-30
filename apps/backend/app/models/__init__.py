@@ -16,3 +16,4 @@ from app.models.payments import Payment, PaymentAllocation
 from app.models.accounting import Account, JournalEntry, JournalLine
 from app.models.billing import StripeEvent, AssistantUsage
 from app.models.feedback import PlatformFeedback
+from app.models.currency import BusinessCurrency, ExchangeRate, CurrencyMovement

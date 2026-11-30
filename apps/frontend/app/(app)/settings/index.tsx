@@ -54,7 +54,7 @@ export default function SettingsScreen() {
         { icon: Building2, label: 'Business Profile', action: () => router.push('/(app)/settings/business' as any) },
         { icon: Users, label: 'Team and invitations', action: () => router.push('/(app)/settings/team' as any) },
         { icon: Activity, label: 'Business activity', action: () => router.push('/(app)/settings/activity' as any) },
-        { icon: Globe, label: 'Currency & Timezone', badge: currentBusiness?.currency ?? 'USD' },
+        { icon: Globe, label: 'Currencies and exchange rates', badge: currentBusiness?.currency?.toUpperCase() ?? 'USD', action: () => router.push('/(app)/settings/currencies' as any) },
         { icon: CreditCard, label: 'Plan and billing', action: () => router.push('/(app)/billing' as any) },
       ],
     },
@@ -108,7 +108,7 @@ export default function SettingsScreen() {
                   <Icon size={20} color={colors.textSecondary} />
                   <Text style={styles.settingLabel}>{item.label}</Text>
                   {item.badge && <Badge label={item.badge} tone={item.badge === 'Coming Soon' ? 'neutral' : 'blue'} />}
-                  {item.action && <ChevronRight size={18} color={colors.textSecondary} />}
+                  <ChevronRight size={18} color={colors.textSecondary} />
                 </TouchableOpacity>
               );
             })}

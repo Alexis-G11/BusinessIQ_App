@@ -8,6 +8,7 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { FilterSelect } from '@/components/ui/FilterSelect';
 import { formatCurrency } from '@/lib/format';
+import { useCurrencies } from '@/hooks/useCurrencies';
 import { downloadText, errorsToCsv, type ImportSource } from '@/lib/productImport';
 import {
   SALES_FIELDS,
@@ -37,6 +38,9 @@ const METHODS = [
 export default function SalesImportScreen() {
   const router = useRouter();
   const { currentBusiness } = useBusiness();
+  const cur = useCurrencies();
+  const [fileCurrencyPick, setFileCurrency] = useState<string | null>(null);
+  const fileCurrency = (fileCurrencyPick ?? cur.main).toUpperCase();
   const [tab, setTab] = useState<'file' | 'paste'>('file');
   const [stage, setStage] = useState<Stage>('choose');
   const [source, setSource] = useState<ImportSource | null>(null);
@@ -104,6 +108,7 @@ export default function SalesImportScreen() {
       await runSalesImport({
         organizationId: currentBusiness.id, source, mapping, headerRow: preview.headerRow,
         dateOrder, defaultPaymentMethod: method, onProgress: setProgress,
+        defaultCurrency: fileCurrency === cur.main ? null : fileCurrency,
       });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'The upload stopped. Upload the same file again: sales already recorded are skipped.');
@@ -220,6 +225,12 @@ export default function SalesImportScreen() {
                 <FilterSelect label={mapping.payment_method === undefined ? 'All sales were paid by' : 'If a row has no payment method'} value={method} minWidth={0}
                   options={METHODS} onChange={setMethod} />
               </View>
+              {cur.multi && (
+                <View style={styles.mapCell}>
+                  <FilterSelect label={mapping.currency === undefined ? 'Amounts in this file are in' : 'If a row has no currency'} value={fileCurrency} minWidth={0}
+                    options={cur.codes.map((c) => ({ key: c, label: c === cur.main ? `${c} (main)` : c }))} onChange={setFileCurrency} />
+                </View>
+              )}
             </View>
             {missingSalesFields(mapping).length > 0 && (
               <Text style={[styles.note, { color: colors.danger }]}>Still needed: {missingSalesFields(mapping).join(', ')}.</Text>

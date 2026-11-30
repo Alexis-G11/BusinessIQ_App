@@ -7,6 +7,8 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { MoneyInput, parseAmount } from '@/components/ui/MoneyInput';
+import { CurrencySelect } from '@/components/ui/CurrencySelect';
+import { useCurrencies } from '@/hooks/useCurrencies';
 import { LoadingState } from '@/components/ui/States';
 import { paymentApi } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
@@ -16,6 +18,9 @@ import type { ContactType, PaymentMethod } from '@/types';
 export default function NewPaymentScreen() {
   const router = useRouter();
   const { currentBusiness } = useBusiness();
+  const cur = useCurrencies();
+  const [payCurrency, setPayCurrency] = useState<string | null>(null);
+  const payIn = (payCurrency ?? cur.main).toUpperCase();
   const { session } = useAuth();
   const { data: allContacts, loading } = useContacts('customer');
   const [paymentType, setPaymentType] = useState<'customer' | 'supplier'>('customer');
@@ -50,6 +55,8 @@ export default function NewPaymentScreen() {
         payment_date: paymentDate,
         reference: reference.trim() || null,
         notes: notes.trim() || null,
+        currency: payIn === cur.main ? null : payIn,
+        currency_exponent: cur.exponentOf(payIn),
       });
       router.replace('/(app)/payments');
     } catch (e) {
@@ -93,7 +100,12 @@ export default function NewPaymentScreen() {
           </View>
         )}
 
-        <MoneyInput label="Amount *" value={amount} onChangeText={setAmount} decimals={currentBusiness?.currency_exponent ?? 2} currency={currentBusiness?.currency} />
+        <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          <View style={{ flex: 1, minWidth: 180 }}>
+            <MoneyInput label="Amount *" value={amount} onChangeText={setAmount} decimals={cur.exponentOf(payIn)} currency={payIn} />
+          </View>
+          <CurrencySelect label="Paid in" value={payIn} onChange={setPayCurrency} info={cur} />
+        </View>
 
         <Text style={styles.label}>Payment Method</Text>
         <View style={styles.methodRow}>

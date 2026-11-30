@@ -104,6 +104,7 @@ export async function runSalesImport(opts: {
   headerRow: number;
   dateOrder: 'dmy' | 'mdy';
   defaultPaymentMethod: string;
+  defaultCurrency?: string | null;
   onProgress: (p: SalesProgress) => void;
 }): Promise<SalesProgress> {
   const progress: SalesProgress = {
@@ -126,7 +127,7 @@ export async function runSalesImport(opts: {
     if (!pending.length) return;
     const rows = pending;
     pending = [];
-    const res = await sendWithRetry(() => backendSalesImportApi.importBatch(opts.organizationId, rows, opts.dateOrder, opts.defaultPaymentMethod));
+    const res = await sendWithRetry(() => backendSalesImportApi.importBatch(opts.organizationId, rows, opts.dateOrder, opts.defaultPaymentMethod, opts.defaultCurrency ?? null));
     progress.linesSent += rows.length;
     progress.receiptsCreated += res.receipts_created;
     progress.receiptsAlreadyImported += res.receipts_already_imported;

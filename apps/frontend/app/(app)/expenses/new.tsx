@@ -6,6 +6,8 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { MoneyInput, parseAmount } from '@/components/ui/MoneyInput';
+import { CurrencySelect } from '@/components/ui/CurrencySelect';
+import { useCurrencies } from '@/hooks/useCurrencies';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 import { expenseApi } from '@/lib/api';
 import { createIdempotencyKey } from '@/lib/backend';
@@ -35,6 +37,9 @@ const PAYMENT_METHODS = [
 export default function NewExpenseScreen() {
   const router = useRouter();
   const { currentBusiness } = useBusiness();
+  const cur = useCurrencies();
+  const [payCurrency, setPayCurrency] = useState<string | null>(null);
+  const payIn = (payCurrency ?? cur.main).toUpperCase();
   const idempotencyKey = useRef(createIdempotencyKey());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,7 +80,8 @@ export default function NewExpenseScreen() {
         payment_method: form.payment_method as any,
         expense_date: form.expense_date,
         notes: form.notes.trim() || null,
-      }, idempotencyKey.current, currentBusiness.currency_exponent);
+        currency: payIn === cur.main ? null : payIn,
+      }, idempotencyKey.current, cur.exponentOf(payIn));
       router.replace('/(app)/expenses');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to create expense');
@@ -98,7 +104,13 @@ export default function NewExpenseScreen() {
 
       <Card>
         <Input label="Description *" value={form.description} onChangeText={(v) => update('description', v)} placeholder="e.g. Office rent for October" />
-        <MoneyInput label="Amount *" value={form.amount} onChangeText={(v) => update('amount', v)} decimals={currentBusiness?.currency_exponent ?? 2} currency={currentBusiness?.currency} />
+        <View style={{ flexDirection: 'row', gap: spacing.md, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          <View style={{ flex: 1, minWidth: 180 }}>
+            <MoneyInput label="Amount *" value={form.amount} onChangeText={(v) => update('amount', v)} decimals={cur.exponentOf(payIn)} currency={payIn}
+              hint={payIn !== cur.main && Number(form.amount.replace(/,/g, '')) > 0 ? `≈ ${cur.convert(Number(form.amount.replace(/,/g, '')), payIn, cur.main).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${cur.main} in your books` : undefined} />
+          </View>
+          <CurrencySelect label="Paid in" value={payIn} onChange={setPayCurrency} info={cur} />
+        </View>
 
         <Text style={styles.label}>Category</Text>
         <View style={styles.chipRow}>

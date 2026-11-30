@@ -183,6 +183,8 @@ export interface ImportOptions {
   hasHeader: boolean;
   headerRow?: number;
   mode: 'create_or_update' | 'create_only';
+  /** Prices in the file are in this currency (null = the business's main currency). */
+  priceCurrency?: string | null;
   batchSize?: number;
   onProgress: (p: ImportProgress) => void;
   shouldStop?: () => boolean;
@@ -223,7 +225,7 @@ export async function runImport(opts: ImportOptions): Promise<ImportProgress> {
     pending = [];
     batchNo += 1;
     const key = `${runId}-${batchNo}`;
-    const result = await sendWithRetry(() => backendProductApi.importBatch(opts.organizationId, rows, opts.mode, key));
+    const result = await sendWithRetry(() => backendProductApi.importBatch(opts.organizationId, rows, opts.mode, key, opts.priceCurrency ?? null));
     progress.rowsSent += rows.length;
     progress.created += result.created;
     progress.updated += result.updated;

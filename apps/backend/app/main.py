@@ -18,6 +18,7 @@ from app.routers import (
     auth,
     billing,
     business_data,
+    currencies,
     bookkeeping,
     categories,
     customers,
@@ -133,3 +134,4 @@ app.include_router(assistant.router)
 app.include_router(billing.router)
 app.include_router(feedback.router)
 app.include_router(business_data.router)
+app.include_router(currencies.router)

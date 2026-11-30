@@ -1,6 +1,7 @@
 import uuid
 from datetime import date, datetime
-from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from decimal import Decimal
+from sqlalchemy import Numeric, BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import UUID
 from app.database import Base
@@ -28,6 +29,10 @@ class Payment(Base):
     payment_date: Mapped[date] = mapped_column(Date, default=date.today)
     note: Mapped[str] = mapped_column(Text, nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String, nullable=True)  # unique per business, not globally
+    # Paid in another currency: the amount handed over, and the rate used. amount_cents is main currency.
+    currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(28, 14), nullable=True)
+    amount_foreign_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 

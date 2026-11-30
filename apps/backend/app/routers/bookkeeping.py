@@ -25,7 +25,9 @@ from app.models.organization import Organization
 from app.money import validate_currency_precision
 from app.permissions import OrgContext, require_permission
 from app.services.accounting.journal_service import JournalLineInput, create_and_post_journal_entry
+from app.models.currency import CurrencyMovement
 from app.services.audit import record_audit_event
+from app.services.currency import Converter, record_movement
 from app.services.sales_calc import ACCOUNT_CODE, METHOD_ACCOUNT, MAX_CENTS
 
 router = APIRouter(prefix="/api/v1/bookkeeping", tags=["bookkeeping"])
@@ -62,6 +64,7 @@ def _cents(value: Decimal) -> int:
 class DailyAmount(BaseModel):
     method: Method
     amount_cents: int = Field(ge=0, le=MAX_CENTS)
+    currency: str | None = Field(default=None, max_length=3)  # None = main currency
 
 
 class DailyTotalsIn(BaseModel):
@@ -111,12 +114,17 @@ async def record_daily_totals(
     if body.day > await _today(db, ctx.organization_id):
         raise HTTPException(status_code=422, detail="The day cannot be in the future")
     by_method: dict[str, int] = {}
+    conv = await Converter.for_org(db, await db.get(Organization, ctx.organization_id))
+    foreign = []
     for a in body.amounts:
         try:
-            validate_currency_precision(a.amount_cents, ctx.currency_exponent)
+            validate_currency_precision(a.amount_cents, conv.exponent(a.currency))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        by_method[a.method] = by_method.get(a.method, 0) + a.amount_cents
+        money = await conv.to_main(a.currency, a.amount_cents, body.day)
+        if money.currency and money.foreign_cents:
+            foreign.append((a.method, money))
+        by_method[a.method] = by_method.get(a.method, 0) + money.main_cents
     total = sum(by_method.values())
     if total <= 0:
         raise HTTPException(status_code=422, detail="Enter at least one amount")
@@ -139,6 +147,9 @@ async def record_daily_totals(
     description = f"Daily sales totals{' · ' + body.till if body.till else ''} [{methods}]" + (f" · {body.note}" if body.note else "")
     await create_and_post_journal_entry(db, ctx.organization_id, body.day, lines, description=description[:500],
                                         source_type=DAILY, source_id=source_id, posted_by=ctx.user.id, commit=False)
+    for method, money in foreign:
+        record_movement(db, ctx.organization_id, money, method=method, direction="in", day=body.day,
+                        source_type="daily_totals", source_id=source_id)
     record_audit_event(db, organization_id=ctx.organization_id, actor_user_id=ctx.user.id, action="daily_totals.recorded",
                        target_type="journal_entry", target_id=source_id, details={"day": body.day.isoformat(), "total_cents": total})
     await db.commit()
@@ -210,6 +221,20 @@ async def delete_daily_totals(
     await create_and_post_journal_entry(db, ctx.organization_id, original.entry_date, reversed_lines,
                                         description=f"Reversal of: {original.description}"[:500],
                                         source_type=DAILY_REVERSAL, source_id=totals_id, posted_by=ctx.user.id, commit=False)
+    # Money in other currencies recorded with these totals goes back out too.
+    moved = (await db.execute(select(CurrencyMovement).where(
+        CurrencyMovement.organization_id == ctx.organization_id, CurrencyMovement.source_id == totals_id,
+        CurrencyMovement.source_type == "daily_totals"))).scalars().all()
+    net: dict[tuple[str, str], list[int]] = {}
+    for m in moved:
+        f, mm = net.setdefault((m.currency, m.account), [0, 0]), None
+        f[0] += m.amount_foreign_cents
+        f[1] += m.amount_main_cents
+    for (currency, account), (f, mm) in net.items():
+        if f or mm:
+            db.add(CurrencyMovement(organization_id=ctx.organization_id, currency=currency, account=account,
+                                    amount_foreign_cents=-f, amount_main_cents=-mm, movement_date=original.entry_date,
+                                    source_type="daily_totals", source_id=totals_id))
     record_audit_event(db, organization_id=ctx.organization_id, actor_user_id=ctx.user.id, action="daily_totals.deleted",
                        target_type="journal_entry", target_id=totals_id, details={"day": original.entry_date.isoformat()})
     await db.commit()

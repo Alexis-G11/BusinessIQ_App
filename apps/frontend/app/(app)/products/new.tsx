@@ -10,6 +10,8 @@ import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 import { productApi } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
 import { createIdempotencyKey } from '@/lib/backend';
+import { CurrencySelect } from '@/components/ui/CurrencySelect';
+import { useCurrencies } from '@/hooks/useCurrencies';
 
 export default function NewProductScreen() {
   const router = useRouter();
@@ -31,6 +33,9 @@ export default function NewProductScreen() {
     unit: 'piece',
   });
   const decimals = currentBusiness?.currency_exponent ?? 2;
+  const cur = useCurrencies();
+  const [priceCurrency, setPriceCurrency] = useState<string | null>(null);
+  const sellIn = (priceCurrency ?? cur.main).toUpperCase();
 
   const update = (key: string, value: string) => {
     idempotencyKey.current = createIdempotencyKey();
@@ -66,7 +71,8 @@ export default function NewProductScreen() {
         stock_quantity: Number(form.stock_quantity) || 0,
         reorder_threshold: form.reorder_threshold === '' ? 5 : Number(form.reorder_threshold) || 0,
         unit: form.unit.trim() || 'piece',
-      }, idempotencyKey.current, currentBusiness.currency_exponent);
+        price_currency: sellIn === cur.main ? null : sellIn,
+      }, idempotencyKey.current, currentBusiness.currency_exponent, cur.exponentOf(sellIn));
       router.replace('/(app)/products');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to create product');
@@ -107,9 +113,15 @@ export default function NewProductScreen() {
             <MoneyInput label="Cost price" value={form.cost_price} onChangeText={(v) => update('cost_price', v)} decimals={decimals} currency={currentBusiness.currency} hint="What you pay your supplier" />
           </View>
           <View style={styles.halfInput}>
-            <MoneyInput label="Selling price *" value={form.selling_price} onChangeText={(v) => update('selling_price', v)} decimals={decimals} currency={currentBusiness.currency} hint={`Customers pay this, in ${currentBusiness.currency.toUpperCase()}`} />
+            <MoneyInput label="Selling price *" value={form.selling_price} onChangeText={(v) => update('selling_price', v)} decimals={cur.exponentOf(sellIn)} currency={sellIn} hint={`Customers pay this, in ${sellIn}`} />
           </View>
         </View>
+        {cur.multi && (
+          <View style={{ gap: 4, marginBottom: spacing.md }}>
+            <CurrencySelect label="Selling price is in" value={sellIn} onChange={(c) => { setPriceCurrency(c); idempotencyKey.current = createIdempotencyKey(); }} info={cur} minWidth={160} />
+            <Text style={styles.stockHint}>Cost price stays in {cur.main}, your main currency, so profit adds up in one currency.</Text>
+          </View>
+        )}
         <View style={styles.row}>
           <View style={styles.halfInput}>
             <Input label="Stock on hand" value={form.stock_quantity} onChangeText={(v) => update('stock_quantity', v.replace(/[^\d]/g, ''))} placeholder="0" keyboardType="number-pad" hint="How many you have right now" />

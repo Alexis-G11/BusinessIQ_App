@@ -14,7 +14,9 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 
-const RECOVERY_CODE_LENGTH = 6;
+// Supabase's "Email OTP Length" setting decides the length (6 by default in older projects, 8 in newer ones).
+const MIN_CODE = 6;
+const MAX_CODE = 10;
 
 export default function ForgotPasswordScreen() {
   const router = useRouter();
@@ -50,8 +52,8 @@ export default function ForgotPasswordScreen() {
   };
 
   const updatePassword = async () => {
-    if (!new RegExp(`^\\d{${RECOVERY_CODE_LENGTH}}$`).test(code)) {
-      setError(`Enter the ${RECOVERY_CODE_LENGTH}-digit code from your email.`);
+    if (!new RegExp(`^\\d{${MIN_CODE},${MAX_CODE}}$`).test(code)) {
+      setError('Enter the code from your email (digits only).');
       return;
     }
     if (!passwordChecks(password).every((c) => c.ok)) {
@@ -98,7 +100,7 @@ export default function ForgotPasswordScreen() {
               {completed
                 ? 'Your password has been changed. Sign in with your email and new password.'
                 : codeSent
-                  ? `If an account exists for ${email}, we sent it a 6-digit code. Enter the code from the email and choose a new password. The code expires after one hour.`
+                  ? `If an account exists for ${email}, we sent it a code. Enter the code from the email and choose a new password. The code expires after one hour.`
                   : 'Enter the email address associated with your account. We will send recovery instructions if an account exists.'}
             </Text>
 
@@ -111,8 +113,8 @@ export default function ForgotPasswordScreen() {
                 <Input
                   label="Recovery code"
                   value={code}
-                  onChangeText={(value) => setCode(value.replace(/\D/g, '').slice(0, RECOVERY_CODE_LENGTH))}
-                  placeholder="6-digit code"
+                  onChangeText={(value) => setCode(value.replace(/\D/g, '').slice(0, MAX_CODE))}
+                  placeholder="Code from the email"
                   keyboardType="numeric"
                 />
                 <Input

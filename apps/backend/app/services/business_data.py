@@ -44,6 +44,9 @@ EXPORT_TABLES: list[tuple[str, str]] = [
     ("expenses.csv", "SELECT * FROM expenses WHERE organization_id = :org"),
     ("expense_categories.csv", "SELECT * FROM expense_categories WHERE organization_id = :org ORDER BY name"),
     ("stock_movements.csv", "SELECT * FROM inventory_transactions WHERE organization_id = :org ORDER BY created_at"),
+    ("currencies.csv", "SELECT * FROM business_currencies WHERE organization_id = :org ORDER BY currency"),
+    ("exchange_rates.csv", "SELECT * FROM exchange_rates WHERE organization_id = :org ORDER BY currency, effective_on"),
+    ("money_by_currency_movements.csv", "SELECT * FROM currency_movements WHERE organization_id = :org ORDER BY movement_date, created_at"),
     ("chart_of_accounts.csv", "SELECT * FROM accounts WHERE organization_id = :org ORDER BY account_code"),
     ("journal_entries.csv", "SELECT * FROM journal_entries WHERE organization_id = :org ORDER BY entry_date, created_at"),
     ("journal_lines.csv",
@@ -65,6 +68,9 @@ One CSV file per kind of record. Open them in Excel, Google Sheets or LibreOffic
 * "id" columns link the files together: sale_items.sale_id is a sales.id,
   journal_lines.journal_entry_id is a journal_entries.id, and so on.
 * sales.csv includes refunds (status "refunded").
+* Amounts are in your main currency. When something was in another currency,
+  its "currency", "exchange_rate" and "..._foreign_cents" columns show the
+  original amount and the rate used (1 unit = rate units of the main currency).
 * journal_entries.csv and journal_lines.csv are your full double-entry books.
 """
 
@@ -119,6 +125,9 @@ _PURGE_SQL = [
     "DELETE FROM accounts WHERE organization_id = :org",
     "DELETE FROM customers WHERE organization_id = :org",
     "DELETE FROM suppliers WHERE organization_id = :org",
+    "DELETE FROM currency_movements WHERE organization_id = :org",
+    "DELETE FROM exchange_rates WHERE organization_id = :org",
+    "DELETE FROM business_currencies WHERE organization_id = :org",
     "DELETE FROM organization_invitations WHERE organization_id = :org",
     "DELETE FROM organization_trial_decisions WHERE organization_id = :org",
     "DELETE FROM assistant_usage WHERE organization_id = :org",

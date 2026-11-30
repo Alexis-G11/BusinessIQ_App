@@ -48,6 +48,7 @@ class PurchaseIn(BaseModel):
     payment_method: PaymentMethod | None = None
     purchase_date: date | None = None
     note: str | None = Field(default=None, max_length=500)
+    currency: str | None = Field(default=None, max_length=3)  # costs and paid amount are in this currency; None = main
 
     @model_validator(mode="after")
     def _payment_method_matches_amount(self):
@@ -152,6 +153,7 @@ class SupplierPaymentIn(BaseModel):
     expense_id: uuid.UUID | None = None
     payment_date: date | None = None
     note: str | None = Field(default=None, max_length=500)
+    currency: str | None = Field(default=None, max_length=3)
 
     @model_validator(mode="after")
     def _one_chosen_payable(self):
@@ -314,6 +316,7 @@ async def receive_purchase(
         purchase_date=body.purchase_date,
         note=body.note,
         idempotency_key=idempotency_key,
+        currency=body.currency,
     )
     if not created:
         response.status_code = 200
@@ -563,6 +566,7 @@ async def pay_supplier(
         payment_date=body.payment_date,
         note=body.note,
         idempotency_key=idempotency_key,
+        currency=body.currency,
     )
     if not created:
         response.status_code = 200

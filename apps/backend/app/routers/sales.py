@@ -1,8 +1,10 @@
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Literal
+from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Header, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +17,9 @@ from app.models.sales import Sale
 from app.permissions import OrgContext, require_permission
 from app.security import check_user_limit
 from app.services.sales_import import MAX_LINES, import_sales_batch
-from app.services.sales_service import SaleItemInput, SalePaymentInput, create_sale, load_sale
+from app.money import validate_currency_precision
+from app.services.currency import Converter
+from app.services.sales_service import SaleItemInput, SalePaymentInput, create_sale, load_sale, unit_prices
 from app.services.sales_calc import SaleError, compute_totals
 
 router = APIRouter(prefix="/api/v1/sales", tags=["sales"])
@@ -30,7 +34,8 @@ class SaleItemIn(BaseModel):
 
 class SalePaymentIn(BaseModel):
     method: PaymentMethod
-    amount_cents: int = Field(gt=0, le=1_000_000_000_000_000)
+    amount_cents: int = Field(gt=0, le=1_000_000_000_000_000)  # in `currency`
+    currency: str | None = Field(default=None, max_length=3)    # None = main currency
 
 
 class SaleCreate(BaseModel):
@@ -40,11 +45,13 @@ class SaleCreate(BaseModel):
     discount_cents: int = Field(default=0, ge=0, le=1_000_000_000_000_000)
     notes: str | None = Field(default=None, max_length=500)
     sale_date: date | None = None  # defaults to today in the business's timezone
+    currency: str | None = Field(default=None, max_length=3)  # the receipt's currency; None = main
 
 
 class SaleQuoteIn(BaseModel):
     items: list[SaleItemIn] = Field(min_length=1, max_length=100)
     discount_cents: int = Field(default=0, ge=0, le=1_000_000_000_000_000)
+    currency: str | None = Field(default=None, max_length=3)
 
 
 class SaleQuoteLineOut(BaseModel):
@@ -61,6 +68,9 @@ class SaleQuoteOut(BaseModel):
     discount_cents: int
     tax_cents: int
     total_cents: int
+    currency: str                       # the currency of the amounts above
+    rates: dict[str, Decimal] = {}      # today's rate of each other currency (1 unit = rate main units)
+    main_currency: str = ""
 
 
 class SaleItemOut(BaseModel):
@@ -76,6 +86,8 @@ class SalePaymentOut(BaseModel):
     method: str
     amount_cents: int
     payment_date: date
+    currency: str | None = None
+    amount_foreign_cents: int | None = None
 
 
 class SaleOut(BaseModel):
@@ -95,6 +107,9 @@ class SaleOut(BaseModel):
     notes: str | None
     created_by: uuid.UUID | None
     created_at: datetime
+    currency: str | None = None
+    exchange_rate: Decimal | None = None
+    total_foreign_cents: int | None = None
     items: list[SaleItemOut]
     payments: list[SalePaymentOut]
 
@@ -132,6 +147,9 @@ async def _sale_out(db: AsyncSession, organization_id: uuid.UUID, sale_id: uuid.
         notes=sale.notes,
         created_by=sale.created_by,
         created_at=sale.created_at,
+        currency=sale.currency,
+        exchange_rate=sale.exchange_rate,
+        total_foreign_cents=sale.total_foreign_cents,
         items=[
             SaleItemOut(
                 product_id=i.product_id,
@@ -143,7 +161,8 @@ async def _sale_out(db: AsyncSession, organization_id: uuid.UUID, sale_id: uuid.
             for i in items
         ],
         payments=[
-            SalePaymentOut(id=p.id, method=p.method, amount_cents=p.amount_cents, payment_date=p.payment_date)
+            SalePaymentOut(id=p.id, method=p.method, amount_cents=p.amount_cents, payment_date=p.payment_date,
+                           currency=p.currency, amount_foreign_cents=p.amount_foreign_cents)
             for p in payments
         ],
     )
@@ -174,6 +193,14 @@ async def quote_sale(
     if set(quantities) - set(product_by_id):
         raise HTTPException(status_code=404, detail="One or more products were not found")
 
+    organization = await db.get(Organization, ctx.organization_id)
+    if organization is None:
+        raise HTTPException(status_code=404, detail="Business not found")
+    conv = await Converter.for_org(db, organization)
+    receipt = conv.check(body.currency)
+    day = datetime.now(ZoneInfo(organization.timezone or "UTC")).date()
+    prices = await unit_prices(conv, product_by_id, receipt, day)
+
     quote_lines: list[SaleQuoteLineOut] = []
     line_totals: list[int] = []
     for product_id, quantity in quantities.items():
@@ -182,32 +209,29 @@ async def quote_sale(
             raise HTTPException(status_code=409, detail=f"'{product.name}' is archived and cannot be sold")
         if (product.stock_quantity or 0) < quantity:
             raise HTTPException(status_code=409, detail=f"Not enough stock for '{product.name}'")
-        line_total = quantity * product.selling_price_cents
+        line_total = quantity * prices[product_id]
         line_totals.append(line_total)
         quote_lines.append(
             SaleQuoteLineOut(
                 product_id=product.id,
                 product_name=product.name,
                 quantity=quantity,
-                unit_price_cents=product.selling_price_cents,
+                unit_price_cents=prices[product_id],
                 line_total_cents=line_total,
             )
         )
-
-    organization = await db.get(Organization, ctx.organization_id)
-    if organization is None:
-        raise HTTPException(status_code=404, detail="Business not found")
     try:
+        validate_currency_precision(body.discount_cents, conv.exponent(receipt))
         totals = compute_totals(
             line_totals,
             body.discount_cents,
             organization.tax_rate_bps or 0,
-            organization.currency_exponent,
+            conv.exponent(receipt),
         )
-    except SaleError as exc:
+    except (SaleError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-
-    return SaleQuoteOut(items=quote_lines, **totals.__dict__)
+    rates = {code: await conv.rate(code, day) for code in conv.extra}
+    return SaleQuoteOut(items=quote_lines, currency=receipt or conv.main, rates=rates, main_currency=conv.main, **totals.__dict__)
 
 
 @router.post("", response_model=SaleOut, status_code=201)
@@ -224,12 +248,13 @@ async def record_sale(
         organization_id=ctx.organization_id,
         user_id=ctx.user.id,
         items=[SaleItemInput(i.product_id, i.quantity) for i in body.items],
-        payments=[SalePaymentInput(p.method, p.amount_cents) for p in body.payments],
+        payments=[SalePaymentInput(p.method, p.amount_cents, p.currency) for p in body.payments],
         customer_id=body.customer_id,
         discount_cents=body.discount_cents,
         notes=body.notes,
         sale_date=body.sale_date,
         idempotency_key=idempotency_key,
+        currency=body.currency,
     )
     if not created:
         response.status_code = 200  # an earlier identical request: here is the original sale
@@ -310,11 +335,13 @@ class SalesImportRow(BaseModel):
     discount: str | None = Field(default=None, max_length=40)
     payment_method: str | None = Field(default=None, max_length=60)
     type: str | None = Field(default=None, max_length=60)
+    currency: str | None = Field(default=None, max_length=10)
 
 
 class SalesImportIn(BaseModel):
     rows: list[SalesImportRow] = Field(min_length=1, max_length=MAX_LINES)
     date_order: Literal["dmy", "mdy"] = "dmy"
+    currency: str | None = Field(default=None, max_length=3)  # lines without a currency are in this one; None = main
     default_payment_method: Literal["cash", "card", "mobile_money", "bank", "other"] = "cash"
 
 
@@ -354,6 +381,7 @@ async def import_sales(
         rows=[r.model_dump() for r in body.rows],
         date_order=body.date_order,
         default_method=body.default_payment_method,
+        default_currency=body.currency,
     )
     return SalesImportOut(
         receipts_created=result.receipts_created,

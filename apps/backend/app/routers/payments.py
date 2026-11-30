@@ -29,6 +29,7 @@ class CustomerPaymentIn(BaseModel):
     sale_id: uuid.UUID | None = None  # pay one specific sale; leave out to settle the oldest first
     note: str | None = Field(default=None, max_length=500)
     payment_date: date | None = None  # defaults to today in the business's timezone
+    currency: str | None = Field(default=None, max_length=3)  # amount_cents is in this currency; None = main
 
 
 class AllocationOut(BaseModel):
@@ -59,6 +60,8 @@ class PaymentOut(BaseModel):
     direction: str
     amount_cents: int
     payment_date: date
+    currency: str | None = None
+    amount_foreign_cents: int | None = None
     note: str | None
     created_by: uuid.UUID | None
     created_at: datetime
@@ -78,6 +81,8 @@ class PaymentSummary(BaseModel):
     amount_cents: int
     payment_date: date
     created_at: datetime
+    currency: str | None = None
+    amount_foreign_cents: int | None = None
 
 
 class ReceivableRow(BaseModel):
@@ -177,6 +182,8 @@ async def _payment_out(db: AsyncSession, organization_id: uuid.UUID, payment_id:
         direction=payment.direction,
         amount_cents=payment.amount_cents,
         payment_date=payment.payment_date,
+        currency=payment.currency,
+        amount_foreign_cents=payment.amount_foreign_cents,
         note=payment.note,
         created_by=payment.created_by,
         created_at=payment.created_at,
@@ -212,6 +219,7 @@ async def receive_customer_payment(
         note=body.note,
         payment_date=body.payment_date,
         idempotency_key=idempotency_key,
+        currency=body.currency,
     )
     if not created:
         response.status_code = 200  # an earlier identical request: here is the original payment
@@ -265,6 +273,8 @@ async def list_payments(
             direction=p.direction,
             amount_cents=p.amount_cents,
             payment_date=p.payment_date,
+            currency=p.currency,
+            amount_foreign_cents=p.amount_foreign_cents,
             created_at=p.created_at,
         )
         for p, name, supplier_name in rows

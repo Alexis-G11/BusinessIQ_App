@@ -18,10 +18,12 @@ from app.models.sales import Sale, SaleItem
 from app.money import validate_currency_precision
 from app.services.accounting.journal_service import JournalLineInput, create_and_post_journal_entry
 from app.services.audit import record_audit_event
+from app.services.currency import Converter, record_movement
 from app.services.sales_calc import (
     ACCOUNT_CODE,
     MAX_CENTS,
     SaleError,
+    Totals,
     build_ledger_lines,
     compute_totals,
     payment_status,
@@ -37,7 +39,16 @@ class SaleItemInput:
 @dataclass(frozen=True)
 class SalePaymentInput:
     method: str
-    amount_cents: int
+    amount_cents: int            # in `currency` (hundredths)
+    currency: str | None = None  # None = the business's main currency
+
+
+async def unit_prices(conv: Converter, products: dict, receipt_currency: str | None, day: date) -> dict[uuid.UUID, int]:
+    """Each product's selling price in the receipt's currency (converted at the day's rate when needed)."""
+    return {
+        pid: await conv.convert(p.price_currency, p.selling_price_cents, receipt_currency, day)
+        for pid, p in products.items()
+    }
 
 
 async def _find_by_key(db: AsyncSession, organization_id: uuid.UUID, key: str) -> Sale | None:
@@ -75,6 +86,7 @@ async def create_sale(
     notes: str | None = None,
     sale_date: date | None = None,
     idempotency_key: str | None = None,
+    currency: str | None = None,
 ) -> tuple[Sale, bool]:
     """Record a sale: the sale, its items, stock, payments and the ledger entry, in ONE transaction.
 
@@ -88,10 +100,13 @@ async def create_sale(
             return existing, False
 
     org = await db.get(Organization, organization_id)
+    conv = await Converter.for_org(db, org)
+    receipt = conv.check(currency)              # None = main currency
+    receipt_exponent = conv.exponent(receipt)
     try:
-        validate_currency_precision(discount_cents, org.currency_exponent)
+        validate_currency_precision(discount_cents, receipt_exponent)
         for payment in payments:
-            validate_currency_precision(payment.amount_cents, org.currency_exponent)
+            validate_currency_precision(payment.amount_cents, conv.exponent(payment.currency))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     today = datetime.now(ZoneInfo(org.timezone or "UTC")).date()  # "today" in the business's own timezone
@@ -127,7 +142,7 @@ async def create_sale(
     for product_id, quantity in wanted.items():
         product = products[product_id]
         try:
-            validate_currency_precision(product.selling_price_cents, org.currency_exponent)
+            validate_currency_precision(product.selling_price_cents, conv.exponent(product.price_currency))
             validate_currency_precision(product.cost_price_cents or 0, org.currency_exponent)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -140,16 +155,49 @@ async def create_sale(
                 detail=f"Not enough stock for '{product.name}': {available} available, {quantity} requested",
             )
 
-    # 4. The server works out every number from the database's prices, never from the client
+    # 4. The server works out every number from the database's prices, never from the client.
+    #    Prices are worked out in the receipt's currency; the books get the main-currency value.
+    prices = await unit_prices(conv, {pid: products[pid] for pid in wanted}, receipt, sale_day)
     try:
-        line_totals = [wanted[pid] * products[pid].selling_price_cents for pid in wanted]
-        totals = compute_totals(
-            line_totals,
+        receipt_totals = compute_totals(
+            [wanted[pid] * prices[pid] for pid in wanted],
             discount_cents,
             org.tax_rate_bps or 0,
-            org.currency_exponent,
+            receipt_exponent,
         )
-        paid_total = sum(p.amount_cents for p in payments)
+    except SaleError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if receipt is None:
+        unit_main = prices
+        totals = receipt_totals
+        rate = None
+    else:
+        rate = await conv.rate(receipt, sale_day)
+        unit_main = {pid: (await conv.to_main(receipt, prices[pid], sale_day)).main_cents for pid in wanted}
+        subtotal_main = sum(wanted[pid] * unit_main[pid] for pid in wanted)
+        tax_main = (await conv.to_main(receipt, receipt_totals.tax_cents, sale_day)).main_cents
+        # The receipt's total is converted as one amount (what the customer pays); the
+        # small rounding between line prices and that total is carried as discount.
+        total_main = (await conv.to_main(receipt, receipt_totals.total_cents, sale_day)).main_cents
+        discount_main = subtotal_main + tax_main - total_main
+        if discount_main < 0:  # the rounded line prices came to slightly less: they set the total
+            discount_main, total_main = 0, subtotal_main + tax_main
+        totals = Totals(subtotal_main, discount_main, tax_main, total_main)
+
+    # Payments may be in any of the business's currencies; each is valued in the main currency.
+    paid = [(pay, await conv.to_main(pay.currency, pay.amount_cents, sale_day)) for pay in payments]
+    paid_total = sum(m.main_cents for _, m in paid)
+    if paid and receipt_totals.total_cents and paid_total != totals.total_cents:
+        # Converting several amounts can leave a rounding difference of a unit or two:
+        # a sale paid in full stays paid in full.
+        tolerance = len(paid) * conv.main_unit + (conv.main_unit if receipt else 0)
+        gap = totals.total_cents - paid_total
+        if abs(gap) <= tolerance and any(m.currency for _, m in paid):
+            last_pay, last_money = paid[-1]
+            if last_money.main_cents + gap > 0:
+                last_money.main_cents += gap
+                paid_total += gap
+    try:
         if paid_total > MAX_CENTS:
             raise SaleError("The payments are too large to record")
         status = payment_status(totals.total_cents, paid_total)
@@ -184,6 +232,9 @@ async def create_sale(
         notes=notes,
         created_by=user_id,
         idempotency_key=idempotency_key,
+        currency=receipt,
+        exchange_rate=rate,
+        total_foreign_cents=receipt_totals.total_cents if receipt else None,
     )
     db.add(sale)
     await db.flush()  # gives the sale its id
@@ -199,7 +250,7 @@ async def create_sale(
                 product_id=product_id,
                 product_name=product.name,
                 quantity=quantity,
-                unit_price_cents=product.selling_price_cents,
+                unit_price_cents=unit_main[product_id],
                 unit_cost_cents=unit_cost,
             )
         )
@@ -221,16 +272,19 @@ async def create_sale(
 
     # 7. Payments received with the sale
     paid_by_method: dict[str, int] = {}
-    for number, pay in enumerate(payments, start=1):
+    for number, (pay, money) in enumerate(paid, start=1):
         payment = Payment(
             organization_id=organization_id,
             customer_id=customer_id,
             method=pay.method,
-            amount_cents=pay.amount_cents,
+            amount_cents=money.main_cents,
             direction="in",
             payment_date=sale_day,
             created_by=user_id,
             idempotency_key=f"{idempotency_key}:{number}" if idempotency_key else None,
+            currency=money.currency,
+            exchange_rate=money.rate,
+            amount_foreign_cents=money.foreign_cents,
         )
         db.add(payment)
         await db.flush()
@@ -239,10 +293,12 @@ async def create_sale(
                 payment_id=payment.id,
                 reference_type="sale",
                 reference_id=sale.id,
-                amount_cents=pay.amount_cents,
+                amount_cents=money.main_cents,
             )
         )
-        paid_by_method[pay.method] = paid_by_method.get(pay.method, 0) + pay.amount_cents
+        record_movement(db, organization_id, money, method=pay.method, direction="in", day=sale_day,
+                        source_type="sale", source_id=sale.id)
+        paid_by_method[pay.method] = paid_by_method.get(pay.method, 0) + money.main_cents
 
     # 8. The ledger entry (balanced by construction), saved by the same commit as everything above
     ledger = build_ledger_lines(totals, paid_by_method, cogs_cents)

@@ -14,6 +14,7 @@ from app.models.sales import Sale
 from app.money import cents_to_decimal, validate_currency_precision
 from app.services.accounting.journal_service import JournalLineInput, create_and_post_journal_entry
 from app.services.payments_calc import PaymentError, allocate
+from app.services.currency import Converter, record_movement
 from app.services.sales_calc import METHOD_ACCOUNT, payment_status
 from app.services.sales_service import _account_ids  # shared lookup of the business's ledger accounts
 
@@ -36,6 +37,7 @@ async def record_customer_payment(
     note: str | None = None,
     payment_date: date | None = None,
     idempotency_key: str | None = None,
+    currency: str | None = None,
 ) -> tuple[Payment, bool]:
     """A customer pays money they owe. It settles their oldest unpaid sales first
     (or one chosen sale), updates those sales, and posts the ledger entry, in ONE transaction.
@@ -54,14 +56,17 @@ async def record_customer_payment(
         raise HTTPException(status_code=422, detail="customer_id is not valid for this business")
 
     org = await db.get(Organization, organization_id)
+    conv = await Converter.for_org(db, org)
     try:
-        validate_currency_precision(amount_cents, org.currency_exponent)
+        validate_currency_precision(amount_cents, conv.exponent(currency))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     today = datetime.now(ZoneInfo(org.timezone or "UTC")).date()
     pay_day = payment_date or today
     if pay_day > today:
         raise HTTPException(status_code=422, detail="The payment date cannot be in the future")
+    money = await conv.to_main(currency, amount_cents, pay_day)
+    amount_cents = money.main_cents  # from here on: main currency
 
     # Lock the customer's unpaid sales, oldest first, in a fixed order (so two payments cannot deadlock)
     stmt = select(Sale).where(
@@ -79,6 +84,9 @@ async def record_customer_payment(
             detail="That sale is not found, or is already fully paid" if sale_id else "This customer has no unpaid sales",
         )
 
+    owed = sum(s.total_cents - s.amount_paid_cents for s in sales)
+    if money.currency and owed < amount_cents <= owed + 2 * conv.main_unit:
+        amount_cents = money.main_cents = owed  # rounding from the conversion, not an overpayment
     try:
         allocations = allocate([(s.id, s.total_cents - s.amount_paid_cents) for s in sales], amount_cents)
     except PaymentError as exc:
@@ -94,9 +102,14 @@ async def record_customer_payment(
         note=note,
         created_by=user_id,
         idempotency_key=idempotency_key,
+        currency=money.currency,
+        exchange_rate=money.rate,
+        amount_foreign_cents=money.foreign_cents,
     )
     db.add(payment)
     await db.flush()
+    record_movement(db, organization_id, money, method=method, direction="in", day=pay_day,
+                    source_type="customer_payment", source_id=payment.id)
 
     by_id = {s.id: s for s in sales}
     for allocated_sale_id, applied in allocations:

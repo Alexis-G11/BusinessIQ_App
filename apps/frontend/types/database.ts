@@ -92,6 +92,8 @@ export interface Product {
   description: string | null;
   cost_price: number;
   selling_price: number;
+  /** Currency of selling_price when it isn't the business's main currency. Cost is always main. */
+  price_currency?: string | null;
   stock_quantity: number;
   reorder_threshold: number;
   unit: string;

@@ -30,6 +30,7 @@ from datetime import date, datetime, timedelta
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
+from fastapi import HTTPException
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,6 +41,7 @@ from app.models.product import Product
 from app.models.sales import Sale, SaleItem
 from app.services.accounting.journal_service import JournalLineInput, create_and_post_journal_entry
 from app.services.audit import record_audit_event
+from app.services.currency import Converter, Money, record_movement
 from app.services.product_import import (
     RowError,
     _clean_number,
@@ -158,6 +160,7 @@ class ParsedLine:
     method: str
     weighed: bool = False
     refund: bool = False
+    currency: str | None = None   # None = the business's main currency
 
 
 def parse_line(raw: dict, exponent: int, *, date_order: str, default_method: str) -> ParsedLine:
@@ -313,18 +316,32 @@ async def import_sales_batch(
     rows: list[dict],
     date_order: str = "dmy",
     default_method: str = "cash",
+    default_currency: str | None = None,
 ) -> ImportResult:
     result = ImportResult()
     org = await db.get(Organization, organization_id)
-    exponent = org.currency_exponent
+    conv = await Converter.for_org(db, org)
+    file_currency = conv.check(default_currency)
     today = datetime.now(ZoneInfo(org.timezone or "UTC")).date()
+
+    def line_currency(raw: dict) -> str | None:
+        value = clean_text(raw.get("currency")).upper() if raw.get("currency") else ""
+        if not value:
+            return file_currency
+        value = {"$": "USD", "US$": "USD", "USD$": "USD", "L$": "LRD", "LD": "LRD", "LD$": "LRD", "FRW": "RWF", "RF": "RWF"}.get(value, value)
+        try:
+            return conv.check(value)
+        except HTTPException as exc:
+            raise RowError(str(exc.detail)) from exc
 
     # 1. Parse every row; group into receipts.
     receipts: dict[str, list[ParsedLine]] = defaultdict(list)
     bad_receipts: dict[str, str] = {}
     for raw in rows:
         try:
-            line = parse_line(raw, exponent, date_order=date_order, default_method=default_method)
+            code = line_currency(raw)
+            line = parse_line(raw, conv.exponent(code), date_order=date_order, default_method=default_method)
+            line.currency = code
         except RowError as exc:
             result.errors.append({"row_number": int(raw.get("row_number") or 0), "message": str(exc)})
             receipt = clean_text(raw.get("receipt")) if raw.get("receipt") else None
@@ -393,9 +410,13 @@ async def import_sales_batch(
     refunds_per_day: dict[date, dict] = defaultdict(lambda: {"subtotal": 0, "discount": 0, "paid": defaultdict(int), "cogs": 0, "sales": 0})
     low_stock_warned: set[uuid.UUID] = set()
 
-    # 5. Build each receipt as a sale.
+    # 5. Build each receipt as a sale. Amounts are worked out in the receipt's own
+    #    currency, then valued in the main currency (at the rate of the sale's day) for the books.
     for key, lines in receipts.items():
         try:
+            if len({l.currency for l in lines}) > 1:
+                raise RowError("this receipt has lines in two currencies; each receipt needs one currency")
+            exponent = conv.exponent(lines[0].currency)
             items: dict[uuid.UUID, dict] = {}
             subtotal = discount = 0
             for line in lines:
@@ -413,10 +434,33 @@ async def import_sales_batch(
                 result.errors.append({"row_number": line.row_number, "message": str(exc)})
             continue
 
-        count += 1
         first = lines[0]
         is_refund = first.refund
-        total = subtotal - discount
+        total_r = subtotal - discount                  # in the receipt's currency
+        unit_r: dict[uuid.UUID, int] = {}
+        for product_id, item in items.items():
+            qty = item["qty"]
+            # Unit price chosen so qty × price covers the gross recorded for this product.
+            unit_r[product_id] = item["gross"] // qty if item["gross"] % qty == 0 else _ceil_to_unit(Decimal(item["gross"]) / qty, exponent)
+        try:
+            if first.currency:
+                rate = await conv.rate(first.currency, first.sale_date)
+                unit_main = {pid: (await conv.to_main(first.currency, u, first.sale_date)).main_cents for pid, u in unit_r.items()}
+                money = Money(first.currency, total_r, (await conv.to_main(first.currency, total_r, first.sale_date)).main_cents, rate)
+            else:
+                rate = None
+                unit_main = unit_r
+                money = Money(None, None, total_r, None)
+        except HTTPException as exc:
+            for line in lines:
+                result.errors.append({"row_number": line.row_number, "message": str(exc.detail)})
+            continue
+        subtotal = sum(items[pid]["qty"] * unit_main[pid] for pid in items)
+        total = money.main_cents
+        if total > subtotal:  # rounding: never let the discount go below zero
+            total = money.main_cents = subtotal
+        discount = subtotal - total
+        count += 1
         from_report = first.receipt_label.startswith("row ")
         if is_refund:
             notes = "Refund imported from POS sales report" if from_report else f"Refund imported from POS receipt {first.receipt_label}"
@@ -439,6 +483,9 @@ async def import_sales_batch(
             notes=notes,
             created_by=user_id,
             idempotency_key=keys[key],
+            currency=first.currency,
+            exchange_rate=rate,
+            total_foreign_cents=total_r if first.currency else None,
         )
         db.add(sale)
 
@@ -446,12 +493,7 @@ async def import_sales_batch(
         for product_id, item in items.items():
             product = products[product_id]
             qty = item["qty"]
-            # Unit price chosen so qty × price equals the gross recorded for this product.
-            unit_price = item["gross"] // qty if item["gross"] % qty == 0 else _ceil_to_unit(Decimal(item["gross"]) / qty, exponent)
-            extra = unit_price * qty - item["gross"]
-            if extra:
-                sale.subtotal_cents += extra
-                sale.discount_cents += extra
+            unit_price = unit_main[product_id]
             unit_cost = product.cost_price_cents or 0
             db.add(SaleItem(id=uuid.uuid4(), sale_id=sale.id, product_id=product_id, product_name=product.name, quantity=qty,
                             unit_price_cents=unit_price, unit_cost_cents=unit_cost))
@@ -471,9 +513,12 @@ async def import_sales_batch(
         if total > 0:
             payment = Payment(id=uuid.uuid4(), organization_id=organization_id, method=method, amount_cents=total,
                               direction="out" if is_refund else "in",
-                              payment_date=first.sale_date, created_by=user_id, idempotency_key=f"{keys[key]}:1")
+                              payment_date=first.sale_date, created_by=user_id, idempotency_key=f"{keys[key]}:1",
+                              currency=money.currency, exchange_rate=money.rate, amount_foreign_cents=money.foreign_cents)
             db.add(payment)
             db.add(PaymentAllocation(id=uuid.uuid4(), payment_id=payment.id, reference_type="sale", reference_id=sale.id, amount_cents=total))
+            record_movement(db, organization_id, money, method=method, direction="out" if is_refund else "in",
+                            day=first.sale_date, source_type="refund" if is_refund else "sale", source_id=sale.id)
 
         day = (refunds_per_day if is_refund else per_day)[first.sale_date]
         day["subtotal"] += sale.subtotal_cents

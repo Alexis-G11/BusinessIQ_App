@@ -1,7 +1,7 @@
 /** Column matching for sales reports: pure functions, no app dependencies (unit-testable). */
 export type SalesField =
   | 'date' | 'receipt' | 'barcode' | 'sku' | 'product' | 'quantity'
-  | 'unit_price' | 'line_total' | 'discount' | 'payment_method' | 'type';
+  | 'unit_price' | 'line_total' | 'discount' | 'payment_method' | 'type' | 'currency';
 
 export const SALES_FIELDS: { key: SalesField; label: string; help: string }[] = [
   { key: 'date', label: 'Date', help: 'When the sale happened (required)' },
@@ -14,6 +14,7 @@ export const SALES_FIELDS: { key: SalesField; label: string; help: string }[] = 
   { key: 'line_total', label: 'Line total', help: 'Amount charged for the line' },
   { key: 'discount', label: 'Discount', help: 'Discount on the line' },
   { key: 'payment_method', label: 'Payment method', help: 'Cash, MoMo, card…' },
+  { key: 'currency', label: 'Currency', help: 'Optional: USD, LRD… on each line when the till sells in more than one currency' },
   { key: 'type', label: 'Sale or refund', help: 'Optional: marks refund / return lines. A minus quantity or amount also counts as a refund' },
 ];
 
@@ -28,6 +29,7 @@ const SYNONYMS: Record<SalesField, string[]> = {
   line_total: ['line total', 'total', 'amount', 'net amount', 'net', 'net sales', 'sales', 'value', 'line amount', 'total amount', 'gross amount', 'subtotal', 'amount paid'],
   discount: ['discount', 'disc', 'discount amount', 'rebate', 'reduction'],
   payment_method: ['payment method', 'payment', 'payment type', 'tender', 'tender type', 'paid by', 'method', 'mode', 'pay mode', 'payment mode'],
+  currency: ['currency', 'curr', 'ccy', 'currency code', 'cur'],
   type: ['type', 'transaction type', 'txn type', 'sale type', 'line type', 'sale or refund', 'refund', 'return', 'is refund', 'is return'],
 };
 

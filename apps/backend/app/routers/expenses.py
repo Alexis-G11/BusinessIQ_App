@@ -48,6 +48,7 @@ class ExpenseIn(BaseModel):
     supplier_id: uuid.UUID | None = None
     description: str = Field(min_length=1, max_length=1000)
     notes: str | None = Field(default=None, max_length=4000)
+    currency: str | None = Field(default=None, max_length=3)  # amounts above are in this currency; None = main
 
 
 class ExpenseOut(BaseModel):
@@ -66,6 +67,8 @@ class ExpenseOut(BaseModel):
     notes: str | None
     created_by: uuid.UUID | None
     created_at: datetime
+    currency: str | None = None
+    amount_foreign_cents: int | None = None
 
 
 class ExpenseSummaryRow(BaseModel):
@@ -147,6 +150,8 @@ async def _expense_out(
         notes=expense.notes,
         created_by=expense.created_by,
         created_at=expense.created_at,
+        currency=expense.currency,
+        amount_foreign_cents=expense.amount_foreign_cents,
     )
 
 
@@ -238,6 +243,7 @@ async def add_expense(
         description=body.description.strip(),
         notes=body.notes.strip() if body.notes and body.notes.strip() else None,
         idempotency_key=idempotency_key,
+        currency=body.currency,
     )
     if not created:
         response.status_code = 200

@@ -15,6 +15,7 @@ from app.models.supplier import Supplier
 from app.money import cents_to_decimal, validate_currency_precision
 from app.services.accounting.journal_service import JournalLineInput, create_and_post_journal_entry
 from app.services.audit import record_audit_event
+from app.services.currency import Converter, record_movement
 from app.services.expenses_calc import ExpenseError, expense_amounts, expense_ledger_lines
 
 METHOD_ACCOUNT = {"cash": "1000", "bank": "1010", "card": "1010", "mobile_money": "1010", "other": "1010"}
@@ -86,6 +87,7 @@ async def create_expense(
     description: str,
     idempotency_key: str,
     notes: str | None = None,
+    currency: str | None = None,
 ) -> tuple[Expense, bool]:
     existing = await db.scalar(
         select(Expense).where(
@@ -97,14 +99,21 @@ async def create_expense(
         return existing, False
 
     org = await db.scalar(select(Organization).where(Organization.id == organization_id))
+    conv = await Converter.for_org(db, org)
     try:
-        validate_currency_precision(amount_cents, org.currency_exponent)
-        validate_currency_precision(amount_paid_cents, org.currency_exponent)
+        validate_currency_precision(amount_cents, conv.exponent(currency))
+        validate_currency_precision(amount_paid_cents, conv.exponent(currency))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     today = datetime.now(ZoneInfo(org.timezone or "UTC")).date()
     if incurred_at > today:
         raise HTTPException(status_code=422, detail="The expense date cannot be in the future")
+    # Amounts arrive in the expense's own currency; the books use the main currency.
+    total_money = await conv.to_main(currency, amount_cents, incurred_at)
+    paid_money = await conv.to_main(currency, amount_paid_cents, incurred_at)
+    if amount_paid_cents == amount_cents:
+        paid_money.main_cents = total_money.main_cents  # paid in full stays in full after rounding
+    amount_cents, amount_paid_cents = total_money.main_cents, paid_money.main_cents
 
     category = await db.scalar(
         select(ExpenseCategory).where(
@@ -154,6 +163,9 @@ async def create_expense(
         notes=notes,
         incurred_at=incurred_at,
         created_by=user_id,
+        currency=total_money.currency,
+        exchange_rate=total_money.rate,
+        amount_foreign_cents=total_money.foreign_cents,
     )
     db.add(expense)
     await db.flush()
@@ -168,9 +180,14 @@ async def create_expense(
             payment_date=incurred_at,
             note=description,
             created_by=user_id,
+            currency=paid_money.currency,
+            exchange_rate=paid_money.rate,
+            amount_foreign_cents=paid_money.foreign_cents,
         )
         db.add(payment)
         await db.flush()
+        record_movement(db, organization_id, paid_money, method=payment_method, direction="out", day=incurred_at,
+                        source_type="expense", source_id=expense.id)
         db.add(
             PaymentAllocation(
                 payment_id=payment.id,

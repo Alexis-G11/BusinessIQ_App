@@ -1,6 +1,7 @@
 import uuid
 from datetime import date, datetime
-from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from decimal import Decimal
+from sqlalchemy import Numeric, BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import UUID
 from app.database import Base
@@ -37,6 +38,10 @@ class Sale(Base):
     payment_status: Mapped[str] = mapped_column(String, default="paid")  # paid|partial|unpaid
     notes: Mapped[str] = mapped_column(Text, nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String, nullable=True)  # a retried request must not create a second sale
+    # The currency the receipt was written in, when not the main currency. All *_cents above are main currency.
+    currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(28, 14), nullable=True)
+    total_foreign_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
