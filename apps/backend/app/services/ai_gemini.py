@@ -6,6 +6,7 @@ back as data.
 """
 import json
 import logging
+import re
 from typing import Any, Awaitable, Callable
 
 import httpx
@@ -15,6 +16,7 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+LIST_API = "https://generativelanguage.googleapis.com/v1beta/models"
 _SCHEMA_KEYS = {"type", "description", "enum", "properties", "required", "items", "minimum", "maximum", "format"}
 
 
@@ -22,8 +24,31 @@ class GeminiBusy(Exception):
     """Gemini refused for rate limit or quota (free tier) on every model tried."""
 
 
+class GeminiKeyRejected(Exception):
+    """Google refused the API key (invalid, restricted, or the API not enabled for it)."""
+
+
 class GeminiError(Exception):
     """Gemini could not be reached or returned an error."""
+
+
+class _ModelMissing(Exception):
+    """This model name isn't available to this key (retired, renamed or not on the plan)."""
+
+
+def _key() -> str:
+    # Keys are often pasted with a stray space, newline or quotes.
+    return (settings.gemini_api_key or "").strip().strip("\"'").strip()
+
+
+def _google_error(r: httpx.Response) -> tuple[str, str]:
+    """(status, message) from Google's error body, without the key."""
+    try:
+        err = r.json().get("error") or {}
+    except ValueError:
+        return "", r.text[:200]
+    reasons = " ".join(str(d.get("reason", "")) for d in err.get("details") or [] if isinstance(d, dict))
+    return f"{err.get('status', '')} {reasons}".strip(), str(err.get("message", ""))[:300]
 
 
 def _schema(node: Any) -> Any:
@@ -48,14 +73,50 @@ def gemini_tools(tools: list[dict]) -> list[dict]:
 
 
 async def _generate(client: httpx.AsyncClient, model: str, body: dict) -> dict:
-    r = await client.post(API.format(model=model), json=body, headers={"x-goog-api-key": settings.gemini_api_key or ""})
+    r = await client.post(API.format(model=model), json=body, headers={"x-goog-api-key": _key()})
+    if r.status_code < 400:
+        return r.json()
+    status, message = _google_error(r)
+    # Never log the key; Google's message explains model and permission problems.
+    logger.warning("Gemini %s returned %s %s: %s", model, r.status_code, status, message)
     if r.status_code == 429:
         raise GeminiBusy(model)
+    if r.status_code == 404:
+        raise _ModelMissing(model)
+    if r.status_code in (401, 403) or "API_KEY" in status or "API key" in message:
+        raise GeminiKeyRejected(f"{r.status_code} {status}: {message}")
+    raise GeminiError(f"{r.status_code} {status}: {message}")
+
+
+_discovered: list[str] | None = None
+_SKIP = ("image", "tts", "audio", "live", "embedding", "vision", "robotics", "computer-use", "native")
+
+
+async def _discover_models(client: httpx.AsyncClient) -> list[str]:
+    """Ask Google which Flash models this key may use, newest and most stable first."""
+    global _discovered
+    if _discovered is not None:
+        return _discovered
+    r = await client.get(LIST_API, params={"pageSize": 200}, headers={"x-goog-api-key": _key()})
     if r.status_code >= 400:
-        # Never log the key; the body explains model/permission problems.
-        logger.warning("Gemini %s returned %s: %s", model, r.status_code, r.text[:300])
-        raise GeminiError(f"{r.status_code}")
-    return r.json()
+        status, message = _google_error(r)
+        if r.status_code in (401, 403) or "API_KEY" in status or "API key" in message:
+            raise GeminiKeyRejected(f"{r.status_code} {status}: {message}")
+        raise GeminiError(f"listing models: {r.status_code} {status}: {message}")
+    names = []
+    for m in r.json().get("models") or []:
+        name = str(m.get("name", "")).removeprefix("models/")
+        if "generateContent" in (m.get("supportedGenerationMethods") or []) and "flash" in name and not any(x in name for x in _SKIP):
+            names.append(name)
+
+    def rank(name: str):
+        unstable = any(x in name for x in ("preview", "exp"))
+        version = [int(n) for n in re.findall(r"\d+", name.split("-flash")[0])] or [0]
+        return (0 if name.endswith("-latest") else 1, unstable, [-v for v in version], "lite" in name, name)
+
+    _discovered = sorted(names, key=rank)[:4]
+    logger.info("Gemini models available to this key: %s", ", ".join(_discovered) or "none")
+    return _discovered
 
 
 async def gemini_chat(
@@ -76,22 +137,40 @@ async def gemini_chat(
         "generationConfig": {"maxOutputTokens": 2048, "temperature": 0.3},
     }
     used: list[tuple[str, dict]] = []
-    models = [settings.gemini_model] + ([settings.gemini_fallback_model] if settings.gemini_fallback_model else [])
+    models = [m for m in (settings.gemini_model, settings.gemini_fallback_model) if m]
     model = models[0]
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(60, connect=10)) as client:
         for _ in range(max_rounds):
             body["contents"] = contents
             data = None
-            for candidate_model in models[models.index(model):]:
+            busy = False
+            tried: set[str] = set()
+            queue = models[models.index(model):]
+            discovered = False
+            while queue:
+                candidate_model = queue.pop(0)
+                if candidate_model in tried:
+                    continue
+                tried.add(candidate_model)
                 try:
                     data = await _generate(client, candidate_model, body)
                     model = candidate_model
                     break
                 except GeminiBusy:
+                    busy = True
                     logger.info("Gemini %s rate-limited; trying the next model", candidate_model)
+                except _ModelMissing:
+                    logger.info("Gemini model %s is not available to this key", candidate_model)
+                if not queue and not discovered and not busy:
+                    # The configured names don't work (renamed or retired): use what the key offers.
+                    discovered = True
+                    queue = [m for m in await _discover_models(client) if m not in tried]
+                    models = models + [m for m in queue if m not in models]
             if data is None:
-                raise GeminiBusy("all models")
+                if busy:
+                    raise GeminiBusy("all models")
+                raise GeminiError("No Gemini model is available to this key")
 
             candidate = (data.get("candidates") or [{}])[0]
             content = candidate.get("content") or {}

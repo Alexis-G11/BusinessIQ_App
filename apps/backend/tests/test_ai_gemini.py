@@ -90,3 +90,46 @@ def test_provider_choice(monkeypatch):
     assert settings.ai_backend == "gemini"
     monkeypatch.setattr(settings, "ai_provider", "anthropic")
     assert settings.ai_backend == "anthropic"
+
+
+def test_key_is_cleaned_and_unknown_models_are_replaced(monkeypatch):
+    seen = []
+
+    def handler(req):
+        seen.append((req.method, req.url.path, req.headers.get("x-goog-api-key")))
+        if req.method == "GET":
+            return httpx.Response(200, json={"models": [
+                {"name": "models/gemini-9-pro", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-4.1-flash-image", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-4.1-flash-preview", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-4.1-flash", "supportedGenerationMethods": ["generateContent", "countTokens"]},
+                {"name": "models/gemini-3.5-flash", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/text-embedding-9", "supportedGenerationMethods": ["embedContent"]},
+            ]})
+        if "gemini-4.1-flash:" in req.url.path:
+            return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "Fine"}]}}]})
+        return httpx.Response(404, json={"error": {"code": 404, "status": "NOT_FOUND", "message": "models/x is not found"}})
+
+    _fake(monkeypatch, handler)
+    monkeypatch.setattr(settings, "gemini_api_key", '  "test-key"\n')
+    monkeypatch.setattr(ai_gemini, "_discovered", None)
+    reply, _, model = asyncio.run(gemini_chat("s", [{"role": "user", "content": "hi"}], TOOLS, None, 6))
+    assert (reply, model) == ("Fine", "gemini-4.1-flash")
+    assert {k for _, _, k in seen} == {"test-key"}
+    assert [p for m, p, _ in seen if m == "POST"][:2] == ["/v1beta/models/main-model:generateContent", "/v1beta/models/lite-model:generateContent"]
+
+
+def test_refused_key_is_reported_as_such(monkeypatch):
+    _fake(monkeypatch, lambda req: httpx.Response(400, json={"error": {"code": 400, "status": "INVALID_ARGUMENT",
+        "message": "API key not valid. Please pass a valid API key.", "details": [{"reason": "API_KEY_INVALID"}]}}))
+    with pytest.raises(ai_gemini.GeminiKeyRejected) as exc:
+        asyncio.run(gemini_chat("s", [{"role": "user", "content": "hi"}], TOOLS, None, 6))
+    assert "API_KEY_INVALID" in str(exc.value)
+
+
+def test_other_errors_carry_googles_reason(monkeypatch):
+    _fake(monkeypatch, lambda req: httpx.Response(400, json={"error": {"code": 400, "status": "FAILED_PRECONDITION",
+        "message": "User location is not supported for the API use."}}))
+    with pytest.raises(ai_gemini.GeminiError) as exc:
+        asyncio.run(gemini_chat("s", [{"role": "user", "content": "hi"}], TOOLS, None, 6))
+    assert "FAILED_PRECONDITION" in str(exc.value) and "location" in str(exc.value)

@@ -1,5 +1,10 @@
 # BusinessIQ Changelog
 
+## 2026-12-01 — Assistant: clearer Gemini failures, automatic model choice
+
+- "Could not reach the AI service" hid the real reason. Now: the key is cleaned of stray spaces and quotes; if a model name isn't available to the key (Google renames and retires models often), the assistant asks Google which Flash models the key can use and picks the newest stable one; a refused key gives its own message ("Google refused its key"); Google's exact reason is logged and recorded in the Pilot monitor.
+- Tests: refused key, renamed models, rate limits, Google's error reasons.
+
 ## 2026-11-30 — Pilot monitor
 
 - **Pilot monitor** (menu → Owner → Pilot monitor, only for emails in `PLATFORM_ADMIN_EMAILS`): every shop with its status (active today, quiet, inactive, not started), last activity, staff, products, records this week, days with sales, what its records still need (from the data check), assistant use, problems this week and problem reports waiting; plus the 50 most recent problems.

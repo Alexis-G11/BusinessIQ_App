@@ -452,7 +452,7 @@ async def _run_tool_text(name: str, args: dict, ctx: OrgContext, db: AsyncSessio
 
 
 async def _chat_gemini(system: str, messages: list[dict], ctx: OrgContext, db: AsyncSession, remaining: int) -> ChatResponse:
-    from app.services.ai_gemini import GeminiBusy, GeminiError, gemini_chat
+    from app.services.ai_gemini import GeminiBusy, GeminiError, GeminiKeyRejected, gemini_chat
 
     try:
         reply, used, model = await gemini_chat(
@@ -464,6 +464,14 @@ async def _chat_gemini(system: str, messages: list[dict], ctx: OrgContext, db: A
         raise HTTPException(
             status_code=503,
             detail="The free AI service is busy or has reached its limit for now. Please try again in a minute.",
+        ) from exc
+    except GeminiKeyRejected as exc:
+        logger.warning("Assistant Gemini key rejected: %s", exc)
+        await record_problem("server", "assistant (Gemini)", "ai_key_rejected", str(exc),
+                             organization_id=ctx.organization_id, user_id=ctx.user.id)
+        raise HTTPException(
+            status_code=503,
+            detail="The AI assistant isn't set up correctly yet: Google refused its key. The BusinessIQ team has been notified.",
         ) from exc
     except (GeminiError, httpx.HTTPError) as exc:
         logger.warning("Assistant Gemini error: %s", type(exc).__name__)
