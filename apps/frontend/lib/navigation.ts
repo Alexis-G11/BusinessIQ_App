@@ -59,6 +59,7 @@ export const navSections: NavSection[] = [
       { label: 'Team', href: '/(app)/team', icon: 'UserCog' },
       { label: 'Plan', href: '/(app)/billing', icon: 'BadgeCheck' },
       { label: 'Settings', href: '/(app)/settings', icon: 'Settings' },
+      { label: 'Setup guide', href: '/(app)/setup-guide', icon: 'ClipboardCheck' },
       { label: 'Help', href: '/(app)/help', icon: 'HelpCircle' },
       { label: 'Rate BusinessIQ', href: '/(app)/feedback', icon: 'Star' },
     ],

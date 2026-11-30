@@ -7,6 +7,7 @@ import { useLiveDashboard } from '@/hooks/useLiveDashboard';
 import { TimeSeriesChart } from '@/components/charts/TimeSeriesChart';
 import { Sparkline } from '@/components/charts/Sparkline';
 import { FeedbackPrompt } from '@/components/feedback/FeedbackPrompt';
+import { DataCheckNotice } from '@/components/setup/DataCheckNotice';
 import { FilterSelect } from '@/components/ui/FilterSelect';
 import { Button } from '@/components/ui/Button';
 import { ErrorState, LoadingState } from '@/components/ui/States';
@@ -126,6 +127,7 @@ export default function DashboardScreen() {
         </View>
       </View>
 
+      <DataCheckNotice />
       <FeedbackPrompt />
 
       {!data.has_activity ? (

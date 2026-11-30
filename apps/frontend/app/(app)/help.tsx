@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Linking, Modal } from 'react-native';
 import { Card } from '@/components/ui/Card';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
+import { ClipboardCheck } from 'lucide-react-native';
+import { useRouter } from 'expo-router';
 import { Book, Mail, ShoppingCart, Receipt, FileText, Package, Users, ChevronRight, ChevronLeft } from 'lucide-react-native';
 
 interface HelpTopic {
@@ -11,6 +13,7 @@ interface HelpTopic {
 }
 
 export default function HelpScreen() {
+  const router = useRouter();
   const [selectedArticle, setSelectedArticle] = useState<{ title: string; content: string } | null>(null);
 
   const helpCategories: HelpTopic[] = [
@@ -18,6 +21,7 @@ export default function HelpScreen() {
       { title: 'Setting up your business', content: 'After signing up, the onboarding wizard will ask for your business name, currency, and timezone. Once completed, you can start adding products and recording sales right away.' },
       { title: 'Adding products', content: 'Go to Products & Services and tap "Add Product". You can add a single product, bulk import multiple products via comma-separated text, or use barcode scanning to quickly add items.' },
       { title: 'Recording your first sale', content: 'Go to Sales & POS and tap "New Sale". Search for products to add them to the cart, select a customer (optional), choose a payment method, and complete the sale. Stock levels update automatically.' },
+      { title: 'Using two currencies', content: 'If you trade in more than one currency (for example US dollars and Liberian dollars), go to Settings > Currencies and add the second one with your shop\'s rate. Products can be priced in either currency, a receipt can be written in either, and customers can pay in either or partly in each. Your books and reports stay in your main currency, converted at your rate on the day. The dashboard shows how much cash and mobile money you hold in each currency. When you change the rate, the money you hold is revalued and the difference shows as an exchange gain or loss.' },
       { title: 'Understanding the dashboard', content: 'The Business Overview page shows your revenue, expenses, profit, cash position, and key charts. The Today page focuses on today\'s activity only.' },
     ]},
     { title: 'Sales & POS', desc: 'Making sales and managing transactions', topics: [
@@ -67,6 +71,19 @@ export default function HelpScreen() {
           </TouchableOpacity>
         </View>
 
+        <TouchableOpacity onPress={() => router.push('/(app)/setup-guide' as any)} accessibilityRole="button">
+          <Card>
+            <View style={styles.catHeader}>
+              <View style={styles.catIcon}><ClipboardCheck size={20} color={colors.blue} /></View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.guideTitle}>Set up your data right</Text>
+                <Text style={styles.guideText}>The step-by-step guide to entering your products, stock and sales so your numbers can be trusted, and a check of your own records.</Text>
+              </View>
+              <ChevronRight size={20} color={colors.textSecondary} />
+            </View>
+          </Card>
+        </TouchableOpacity>
+
         <Text style={styles.sectionTitle}>Browse by Topic</Text>
         {helpCategories.map((cat) => (
           <Card key={cat.title}>
@@ -113,6 +130,8 @@ export default function HelpScreen() {
 }
 
 const styles = StyleSheet.create({
+  guideTitle: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.text },
+  guideText: { fontSize: fontSizes.sm, color: colors.textSecondary, marginTop: 2, lineHeight: 20 },
   container: { flex: 1, backgroundColor: colors.background } as any,
   content: { padding: spacing.xl, gap: spacing.lg, maxWidth: 720 } as any,
   header: { marginBottom: spacing.sm } as any,

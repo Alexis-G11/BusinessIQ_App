@@ -132,7 +132,7 @@ export default function ProductsScreen() {
             const isLowStock = Number(product.stock_quantity) <= Number(product.reorder_threshold);
             const isOutOfStock = Number(product.stock_quantity) <= 0;
             return (
-              <TableRow key={product.id}>
+              <TableRow key={product.id} onPress={() => router.push(`/(app)/products/${product.id}` as any)}>
                 <Cell flex={2} phone="title">
                   <Text style={styles.productName} numberOfLines={2}>{product.name}</Text>
                   {product.sku ? <Text style={styles.productSku}>SKU: {product.sku}</Text> : null}

@@ -1016,3 +1016,50 @@ async def _build_dashboard(
         result["money_by_currency"] = []
     result["insights"] = build_insights(result)
     return result
+
+
+@router.get("/data-check")
+async def data_check(
+    ctx: OrgContext = Depends(require_permission("reports.view")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Record-keeping mistakes that would make the numbers wrong, with where to fix them."""
+    from app.models.inventory import InventoryTransaction
+    from app.services.data_check import Facts, build_checks
+
+    org_id = ctx.organization_id
+    org = await db.get(Organization, org_id)
+    main_ccy = (org.currency if org else None) or ""
+    today = await business_today(db, org_id)
+    start = today - timedelta(days=89)
+    daily = await _daily_pl(db, org_id, start, today)
+    revenue = {d: float(v.get("revenue", 0)) for d, v in daily.items()}
+
+    active = and_(Product.organization_id == org_id, Product.is_active.is_(True))
+    product_count = (await db.execute(select(func.count()).select_from(Product).where(active))).scalar() or 0
+
+    async def names_and_count(cond):
+        total = (await db.execute(select(func.count()).select_from(Product).where(active, cond))).scalar() or 0
+        names = (await db.execute(select(Product.name).where(active, cond).order_by(Product.name).limit(3))).scalars().all() if total else []
+        return list(names), int(total)
+
+    no_cost, no_cost_n = await names_and_count(func.coalesce(Product.cost_price_cents, 0) <= 0)
+    same_ccy = or_(Product.price_currency.is_(None), Product.price_currency == main_ccy)
+    below, below_n = await names_and_count(and_(same_ccy, Product.cost_price_cents > 0,
+                                                Product.selling_price_cents < Product.cost_price_cents))
+    negative, negative_n = await names_and_count(Product.stock_quantity < 0)
+
+    last_count_at = (await db.execute(
+        select(func.max(InventoryTransaction.created_at)).where(
+            InventoryTransaction.organization_id == org_id, InventoryTransaction.movement_type == "adjustment")
+    )).scalar()
+    sale_count = (await db.execute(
+        select(func.count()).select_from(Sale).where(Sale.organization_id == org_id, Sale.status != "voided")
+    )).scalar() or 0
+
+    return build_checks(Facts(
+        today=today, revenue_by_day=revenue, product_count=int(product_count),
+        no_cost=no_cost, no_cost_count=no_cost_n, below_cost=below, below_cost_count=below_n,
+        negative_stock=negative, negative_stock_count=negative_n,
+        last_count=last_count_at.date() if last_count_at else None, sale_count=int(sale_count),
+    ))

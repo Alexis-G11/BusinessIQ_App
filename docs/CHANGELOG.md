@@ -1,5 +1,13 @@
 # BusinessIQ Changelog
 
+## 2026-11-30 — Setup guide and data check
+
+- **Setup guide** (menu: Setup guide; also linked from Help): a step-by-step manual for an owner setting up alone. It covers what to have ready, adding products (units and cost per unit), counting opening stock, money owed, the daily, weekly and monthly routine, what to do without internet, how to fix mistakes, and when each number becomes reliable.
+- **Data check** (`GET /api/v1/analytics/data-check`, `app/services/data_check.py`): looks at the shop's own records and lists what to fix, naming the products and days: no products, products with no cost price, products selling below cost, stock below zero, no stock count in the last 35 days, no sales recorded on recent open days, usual trading days with nothing recorded. It also shows what the numbers can do so far: forecast after 14 days of sales, unusual-day warnings after about 4 weeks, payday patterns after about 2 months. The check never changes data.
+- **Dashboard notice** when the records have something to fix, linking to the guide.
+- **Edit a product:** tap a product in Products & Services to change its name, cost and selling price, unit, low-stock level, SKU and barcode, or stop selling it. Shows profit per unit and warns when the price is below cost or the cost price is missing.
+- Tests: `tests/test_data_check.py`, `tests/integration/test_data_check_db.py`.
+
 ## 2026-11-30 — Every screen fits every phone
 
 - **iPhone fixes for the whole site:** text fields use 16 px type on screens up to 1024 px, so iPhone Safari no longer zooms in when you tap a field and leaves the page cut off at the side; the page can never scroll sideways; the viewport is set to the device width (`lib/mobileWeb.ts`).

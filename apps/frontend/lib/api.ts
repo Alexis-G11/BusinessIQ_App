@@ -77,6 +77,7 @@ export function productFromBackend(row: {
   category_id: string | null;
   cost_price_cents: number;
   selling_price_cents: number;
+  price_currency?: string | null;
   stock_quantity: number;
   reorder_level: number;
   is_active: boolean;
@@ -92,6 +93,7 @@ export function productFromBackend(row: {
     description: row.description,
     cost_price: row.cost_price_cents / 100,
     selling_price: row.selling_price_cents / 100,
+    price_currency: row.price_currency ?? null,
     stock_quantity: row.stock_quantity,
     reorder_threshold: row.reorder_level,
     unit: row.unit ?? 'piece',
@@ -465,6 +467,7 @@ export const productApi = {
     data: Partial<Product>,
     idempotencyKey = createIdempotencyKey(),
     currencyExponent = 2,
+    priceExponent = currencyExponent,
   ): Promise<Product> {
     // Stock the business already has is booked as opening stock (Inventory / Owner capital).
     const openingStock = Math.max(0, Math.floor(Number(data.stock_quantity) || 0));
@@ -481,10 +484,40 @@ export const productApi = {
         category_id: data.category_id ?? null,
         supplier_id: null,
         cost_price_cents: moneyToCents(data.cost_price ?? 0, currencyExponent),
-        selling_price_cents: moneyToCents(data.selling_price ?? 0, currencyExponent),
+        selling_price_cents: moneyToCents(data.selling_price ?? 0, priceExponent),
+        price_currency: data.price_currency ?? null,
         reorder_level: data.reorder_threshold ?? 5,
         initial_stock: openingStock,
       },
+    });
+    return productFromBackend(row, businessId);
+  },
+
+  async get(businessId: string, productId: string): Promise<Product> {
+    const row = await backendRequest<Parameters<typeof productFromBackend>[0]>(`/products/${productId}`, { organizationId: businessId, fresh: true });
+    return productFromBackend(row, businessId);
+  },
+
+  /** Edit a product's details and prices. Stock is not edited here: count it in Inventory. */
+  async update(
+    businessId: string,
+    productId: string,
+    data: Partial<Product>,
+    currencyExponent = 2,
+    priceExponent = currencyExponent,
+  ): Promise<Product> {
+    const body: Record<string, unknown> = {};
+    if (data.name !== undefined) body.name = data.name;
+    if (data.sku !== undefined) body.sku = data.sku;
+    if (data.barcode !== undefined) body.barcode = data.barcode;
+    if (data.description !== undefined) body.description = data.description;
+    if (data.unit !== undefined) body.unit = data.unit;
+    if (data.cost_price !== undefined) body.cost_price_cents = moneyToCents(data.cost_price ?? 0, currencyExponent);
+    if (data.selling_price !== undefined) body.selling_price_cents = moneyToCents(data.selling_price ?? 0, priceExponent);
+    if (data.reorder_threshold !== undefined) body.reorder_level = data.reorder_threshold;
+    if (data.is_active !== undefined) body.is_active = data.is_active;
+    const row = await backendRequest<Parameters<typeof productFromBackend>[0]>(`/products/${productId}`, {
+      method: 'PATCH', organizationId: businessId, body,
     });
     return productFromBackend(row, businessId);
   },
@@ -707,7 +740,7 @@ export const expenseApi = {
 
   async create(
     businessId: string,
-    data: Partial<Omit<Expense, 'amount'>> & { amount?: number | string },
+    data: Partial<Omit<Expense, 'amount'>> & { amount?: number | string; currency?: string | null },
     idempotencyKey = createIdempotencyKey(),
     currencyExponent = 2,
   ): Promise<Expense> {
@@ -741,6 +774,7 @@ export const expenseApi = {
         supplier_id: null,
         description: data.description ?? '',
         notes: data.notes ?? null,
+        currency: data.currency ?? null,
       },
     });
     return {
@@ -867,12 +901,15 @@ export const saleApi = {
 
   quote(
     businessId: string,
-    data: { items: { product_id: string; quantity: number }[]; discount_cents: number },
+    data: { items: { product_id: string; quantity: number }[]; discount_cents: number; currency?: string | null },
   ): Promise<{
     subtotal_cents: number;
     discount_cents: number;
     tax_cents: number;
     total_cents: number;
+    currency: string;
+    main_currency: string;
+    rates: Record<string, string>;
   }> {
     return backendRequest('/sales/quote', {
       method: 'POST',
@@ -887,7 +924,8 @@ export const saleApi = {
       customer_id: string | null;
       discount_cents: number;
       items: { product_id: string; quantity: number }[];
-      payments: { method: 'cash' | 'bank' | 'card' | 'mobile_money' | 'other'; amount_cents: number }[];
+      payments: { method: 'cash' | 'bank' | 'card' | 'mobile_money' | 'other'; amount_cents: number; currency?: string | null }[];
+      currency?: string | null;
     },
     notes: string | null = null,
     idempotencyKey = createIdempotencyKey(),
@@ -1033,17 +1071,20 @@ export const paymentApi = {
     payment_date: string;
     reference: string | null;
     notes: string | null;
+    currency?: string | null;
+    currency_exponent?: number;
   }): Promise<Payment> {
     // Customer payments settle what they owe (oldest sales first); supplier
     // payments settle what you owe. Both are posted to the books by the API.
-    const business = await businessExponent(businessId);
+    const business = data.currency_exponent ?? await businessExponent(businessId);
     const amountCents = moneyToCents(data.amount.toFixed(business), business);
+    const currency = data.currency ?? null;
     const method = data.payment_method === 'bank_transfer' ? 'bank' : data.payment_method === 'credit' ? 'other' : data.payment_method;
     const note = [data.reference, data.notes].filter(Boolean).join(' · ') || null;
     const path = data.contact_type === 'customer' ? '/payments/customer' : '/payments/supplier';
     const body = data.contact_type === 'customer'
-      ? { customer_id: data.contact_id, amount_cents: amountCents, method, payment_date: data.payment_date, note }
-      : { supplier_id: data.contact_id, amount_cents: amountCents, method, payment_date: data.payment_date, note };
+      ? { customer_id: data.contact_id, amount_cents: amountCents, method, payment_date: data.payment_date, note, currency }
+      : { supplier_id: data.contact_id, amount_cents: amountCents, method, payment_date: data.payment_date, note, currency };
     const row = await backendRequest<{ id: string; created_at?: string }>(path, {
       method: 'POST', organizationId: businessId, body, idempotencyKey: createIdempotencyKey(),
     });
@@ -1091,6 +1132,7 @@ export const purchaseApi = {
 
   create(businessId: string, data: {
     supplier_id: string;
+    currency?: string | null;
     items: { product_id: string; quantity: number; unit_cost_cents: number }[];
     amount_paid_cents: number;
     payment_method: 'cash' | 'bank' | 'card' | 'mobile_money' | 'other' | null;

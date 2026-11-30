@@ -695,7 +695,35 @@ export const backendAnalyticsApi = {
   alerts(organizationId: string, limit = 100, fresh = false): Promise<StockAlerts> {
     return backendRequest(`/analytics/alerts?limit=${limit}`, { organizationId, fresh });
   },
+  dataCheck(organizationId: string, fresh = false): Promise<DataCheck> {
+    return backendRequest('/analytics/data-check', { organizationId, fresh });
+  },
 };
+
+export interface DataCheckItem {
+  key: string;
+  status: 'ok' | 'fix' | 'info';
+  title: string;
+  detail: string;
+  count: number | null;
+  action: { label: string; route: string } | null;
+}
+
+export interface DataCheck {
+  checks: DataCheckItem[];
+  to_fix: number;
+  as_of: string;
+  readiness: {
+    recorded_days: number;
+    span_days: number;
+    forecast_ready: boolean;
+    alerts_ready: boolean;
+    patterns_ready: boolean;
+    forecast_needs: number;
+    alerts_needs: number;
+    patterns_needs: number;
+  };
+}
 
 // ---------------------------------------------------------------------------
 // AI assistant
