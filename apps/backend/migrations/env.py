@@ -52,34 +52,55 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
-def run_migrations_online() -> None:
-    """Run migrations in 'online' mode.
+def _candidate_urls():
+    """Where to run migrations, in order of preference.
 
-    In this scenario we need to create an Engine
-    and associate a connection with the context.
-
+    1. DIRECT_URL (Supabase's direct host). It is IPv6-only, so hosts without IPv6
+       (Render, many others) cannot reach it.
+    2. The pooler from DATABASE_URL in session mode (port 5432): IPv4, and safe for
+       schema changes.
+    3. The pooler exactly as the app uses it (transaction mode, port 6543).
     """
-    database_url = make_url(settings.direct_url)
-    if database_url.drivername in {"postgres", "postgresql"}:
-        database_url = database_url.set(drivername="postgresql+psycopg2")
-    config.set_main_option(
-        "sqlalchemy.url",
-        database_url.render_as_string(hide_password=False).replace("%", "%%"),
-    )
+    seen = []
 
-    connectable = engine_from_config(
-        config.get_section(config.config_ini_section, {}),
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
-    )
+    def add(url):
+        url = make_url(url)
+        if url.drivername in {"postgres", "postgresql", "postgresql+asyncpg"}:
+            url = url.set(drivername="postgresql+psycopg2")
+        key = url.render_as_string(hide_password=False)
+        if key not in [k for k, _ in seen]:
+            seen.append((key, url))
 
-    with connectable.connect() as connection:
-        context.configure(
-            connection=connection, target_metadata=target_metadata
-        )
+    add(settings.direct_url)
+    app_url = make_url(settings.database_url)
+    if app_url.port == 6543:
+        add(app_url.set(port=5432))
+    add(app_url)
+    return [u for _, u in seen]
 
-        with context.begin_transaction():
-            context.run_migrations()
+
+def run_migrations_online() -> None:
+    """Run migrations in 'online' mode, on the first database address that answers."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.exc import OperationalError
+
+    last_error = None
+    for url in _candidate_urls():
+        connectable = create_engine(url, poolclass=pool.NullPool, connect_args={"connect_timeout": 10})
+        try:
+            connection = connectable.connect()
+        except OperationalError as exc:
+            # Say which host failed, never the password.
+            print(f"Migrations: cannot reach {url.host}:{url.port} ({(str(exc.orig).strip().splitlines() or ["connection failed"])[0]}); trying the next address")
+            last_error = exc
+            continue
+        print(f"Migrations: using {url.host}:{url.port}")
+        with connection:
+            context.configure(connection=connection, target_metadata=target_metadata)
+            with context.begin_transaction():
+                context.run_migrations()
+        return
+    raise last_error
 
 
 if context.is_offline_mode():

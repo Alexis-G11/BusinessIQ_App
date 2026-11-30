@@ -1,5 +1,9 @@
 # BusinessIQ Changelog
 
+## 2026-11-30 — Database upgrades work from IPv4-only hosts
+
+- Render can't reach Supabase's direct database address (`db.<project>.supabase.co`), which is IPv6-only, so the start-up upgrade failed with "Network is unreachable" and the deploy stopped. Upgrades now try the direct address, then the pooler from `DATABASE_URL` in session mode (port 5432, IPv4), then the pooler as the app uses it, each with a 10-second timeout, and log which address they used (never the password).
+
 ## 2026-11-30 — Assistant on Google Gemini
 
 - The assistant can run on **Google Gemini** (free tier) as well as Claude. Set `GEMINI_API_KEY` on the server and it is used automatically; `AI_PROVIDER` (`auto` | `gemini` | `anthropic`) forces a choice. Default model `gemini-flash-latest` (follows Google's newest Flash model), falling back to `gemini-flash-lite-latest` when the free limit is hit; both can be changed with `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL`.
