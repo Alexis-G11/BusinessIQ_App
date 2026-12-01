@@ -32,7 +32,7 @@ FEATURES: dict[str, str] = {
     "analytics": "Analytics: trends, busy days, margins",
     "ai_assistant": "AI Assistant",
     "activity_log": "Team activity log",
-    "voice_bookkeeping": "Record sales by WhatsApp voice note (coming soon)",
+    "voice_bookkeeping": "WhatsApp bookkeeping: record sales and expenses by text or voice note (coming soon)",
 }
 
 

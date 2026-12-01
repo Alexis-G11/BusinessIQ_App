@@ -18,3 +18,4 @@ from app.models.billing import StripeEvent, AssistantUsage
 from app.models.feedback import PlatformFeedback
 from app.models.monitor import AppProblem
 from app.models.currency import BusinessCurrency, ExchangeRate, CurrencyMovement
+from app.models.whatsapp import WhatsAppLink, WhatsAppMessage

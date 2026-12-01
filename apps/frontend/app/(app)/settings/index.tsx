@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
-import { User, Building2, Shield, Bell, CreditCard, LogOut, ChevronRight, Globe, Users, Activity, Download } from 'lucide-react-native';
+import { User, Building2, Shield, Bell, CreditCard, LogOut, ChevronRight, Globe, Users, Activity, Download, MessageCircle } from 'lucide-react-native';
 
 export default function SettingsScreen() {
   const router = useRouter();
@@ -56,6 +56,7 @@ export default function SettingsScreen() {
         { icon: Activity, label: 'Business activity', action: () => router.push('/(app)/settings/activity' as any) },
         { icon: Globe, label: 'Currencies and exchange rates', badge: currentBusiness?.currency?.toUpperCase() ?? 'USD', action: () => router.push('/(app)/settings/currencies' as any) },
         { icon: CreditCard, label: 'Plan and billing', action: () => router.push('/(app)/billing' as any) },
+        { icon: MessageCircle, label: 'WhatsApp bookkeeping', badge: 'Coming Soon', action: () => router.push('/(app)/settings/whatsapp' as any) },
       ],
     },
     {

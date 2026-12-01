@@ -211,3 +211,63 @@ async def gemini_chat(
                 responses.append({"functionResponse": fr})
             contents.append({"role": "user", "parts": responses})
     return "", used, model
+
+
+async def gemini_json(system: str, parts: list[dict], schema: dict, max_tokens: int = 1024) -> dict:
+    """One structured answer: Gemini fills `schema` (JSON) from `parts` (text and/or audio).
+
+    Same model order as the chat: the configured model, its fallback, then whatever
+    Flash models the key offers. Busy models get one short retry before moving on.
+    """
+    body = {
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {
+            "temperature": 0.1,
+            "maxOutputTokens": max_tokens,
+            "responseMimeType": "application/json",
+            "responseSchema": _schema(schema),
+        },
+    }
+    models = [m for m in (settings.gemini_model, settings.gemini_fallback_model) if m]
+    tried: set[str] = set()
+    busy = False
+    async with httpx.AsyncClient(timeout=httpx.Timeout(60, connect=10)) as client:
+        queue = list(models)
+        discovered = False
+        while queue or not discovered:
+            if not queue:
+                discovered = True
+                try:
+                    queue = [m for m in await _discover_models(client) if m not in tried]
+                except GeminiError:
+                    queue = []
+                if not queue:
+                    break
+            model = queue.pop(0)
+            if model in tried:
+                continue
+            tried.add(model)
+            try:
+                try:
+                    data = await _generate(client, model, body)
+                except GeminiBusy:
+                    await asyncio.sleep(RETRY_DELAY_SECONDS)
+                    data = await _generate(client, model, body)
+            except GeminiBusy:
+                busy = True
+                continue
+            except _ModelMissing:
+                continue
+            parts_out = ((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+            raw = "".join(p.get("text", "") for p in parts_out if not p.get("thought")).strip()
+            try:
+                return json.loads(raw)
+            except ValueError:
+                match = re.search(r"\{.*\}", raw, re.S)
+                if match:
+                    return json.loads(match.group(0))
+                raise GeminiError("Gemini did not return JSON")
+    if busy:
+        raise GeminiBusy("all models")
+    raise GeminiError("No Gemini model is available to this key")

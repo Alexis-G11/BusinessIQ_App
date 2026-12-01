@@ -60,6 +60,22 @@ class Settings(BaseSettings):
     gemini_fallback_model: str = "gemini-flash-lite-latest"
     ai_daily_message_limit: int = 100  # per user per day
 
+    # --- WhatsApp bookkeeping (Meta WhatsApp Cloud API) ---
+    # Off until all four are set; the app shows "Coming soon" meanwhile.
+    whatsapp_token: str | None = None            # permanent access token (System User)
+    whatsapp_phone_number_id: str | None = None  # the BusinessIQ number's ID in Meta
+    whatsapp_verify_token: str | None = None     # any secret phrase, also typed into Meta's webhook form
+    whatsapp_app_secret: str | None = None       # Meta app secret: proves a webhook call came from Meta
+    whatsapp_business_number: str = ""           # shown to owners, e.g. +250 7xx xxx xxx
+    whatsapp_graph_version: str = "v21.0"
+
+    @property
+    def whatsapp_enabled(self) -> bool:
+        return all(
+            (v or "").strip()
+            for v in (self.whatsapp_token, self.whatsapp_phone_number_id, self.whatsapp_verify_token, self.whatsapp_app_secret)
+        )
+
     # --- Platform owner ---
     # Comma-separated emails allowed to read, publish and export customer feedback.
     platform_admin_emails: str = ""

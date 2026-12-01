@@ -1124,3 +1124,29 @@ export const backendCurrencyApi = {
     return backendRequest(`/currencies/${currency}`, { method: 'DELETE', organizationId });
   },
 };
+
+export interface WhatsAppStatus {
+  enabled: boolean;
+  included_in_plan: boolean;
+  business_number: string | null;
+  link: { phone: string | null; connected_at: string | null; last_message_at: string | null } | null;
+}
+
+export interface WhatsAppCode {
+  code: string;
+  expires_at: string;
+  business_number: string | null;
+  whatsapp_url: string | null;
+}
+
+export const whatsappApi = {
+  status(organizationId: string): Promise<WhatsAppStatus> {
+    return backendRequest('/whatsapp/status', { organizationId, fresh: true });
+  },
+  startLink(organizationId: string): Promise<WhatsAppCode> {
+    return backendRequest('/whatsapp/link', { method: 'POST', organizationId });
+  },
+  unlink(organizationId: string): Promise<void> {
+    return backendRequest('/whatsapp/link', { method: 'DELETE', organizationId });
+  },
+};
