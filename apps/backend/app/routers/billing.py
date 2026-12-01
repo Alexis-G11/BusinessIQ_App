@@ -20,6 +20,7 @@ from app.database import get_db
 from app.models.billing import StripeEvent
 from app.models.organization import Organization
 from app.permissions import OrgContext, get_org_context
+from app.plans import FEATURES, PLAN_ORDER, PLANS, effective_plan
 from app.subscriptions import access_summary
 
 logger = logging.getLogger(__name__)
@@ -38,7 +39,22 @@ STRIPE_STATUS_MAP = {
 }
 
 
+class PlanOut(BaseModel):
+    key: str
+    name: str
+    price_usd: int
+    tagline: str
+    features: list[str]
+    max_users: int
+    max_extra_currencies: int
+
+
 class BillingStatusOut(BaseModel):
+    plan: str                    # the plan the business chose / pays for
+    effective_plan: str          # whose features apply now (everything during the pilot or a trial)
+    features: list[str]
+    max_users: int
+    max_extra_currencies: int
     billing_enabled: bool
     free_access: bool
     subscription_status: str
@@ -79,11 +95,24 @@ async def billing_status(
         subscription_status=ctx.subscription_status,
         trial_ends_at=ctx.trial_ends_at,
     )
+    eff = effective_plan(ctx.subscription_status, ctx.plan)
     return BillingStatusOut(
+        plan=ctx.plan, effective_plan=eff, features=sorted(PLANS[eff].features),
+        max_users=PLANS[eff].max_users, max_extra_currencies=PLANS[eff].max_extra_currencies,
         **summary,
         can_manage_billing=ctx.can("billing.manage"),
         has_stripe_customer=bool(org and org.stripe_customer_id),
     )
+
+
+@router.get("/plans")
+async def list_plans(_: OrgContext = Depends(get_org_context)):
+    """Every plan with its price, features and limits, cheapest first, plus what each feature means."""
+    return {
+        "plans": [PlanOut(key=p.key, name=p.name, price_usd=p.price_usd, tagline=p.tagline, features=[f for f in FEATURES if f in p.features],
+                          max_users=p.max_users, max_extra_currencies=p.max_extra_currencies) for p in (PLANS[k] for k in PLAN_ORDER)],
+        "feature_names": FEATURES,
+    }
 
 
 @router.post("/checkout-session", response_model=RedirectOut)

@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert 
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useBusiness } from '@/context/BusinessContext';
 import { useProducts, useContacts } from '@/hooks/useBusinessData';
+import { usePlan } from '@/lib/plans';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { MoneyInput, formatAmount } from '@/components/ui/MoneyInput';
@@ -35,6 +36,8 @@ export default function NewSaleScreen() {
   const { currentBusiness } = useBusiness();
   const { data: products, loading: productsLoading, error: productsError } = useProducts();
   const { data: customers, loading: customersLoading, error: customersError } = useContacts('customer');
+  // Customers and credit sales come with the Growth plan; on Starter the section is simply hidden.
+  const creditAllowed = usePlan(currentBusiness?.id).has('credit');
   const [search, setSearch] = useState('');
   const [quickAddCode, setQuickAddCode] = useState<string | null>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -225,7 +228,7 @@ export default function NewSaleScreen() {
   };
 
   if (productsLoading || customersLoading) return <LoadingState message="Loading..." />;
-  if (productsError || customersError) return <ErrorState message={productsError ?? customersError ?? 'Could not load sales data.'} />;
+  if (productsError || (customersError && creditAllowed)) return <ErrorState message={productsError ?? customersError ?? 'Could not load sales data.'} />;
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
@@ -343,8 +346,8 @@ export default function NewSaleScreen() {
                 </Text>
               )}
 
-              <Text style={styles.label}>Customer (optional)</Text>
-              <View style={styles.customerSelect}>
+              {creditAllowed && <Text style={styles.label}>Customer (optional)</Text>}
+              {creditAllowed && <View style={styles.customerSelect}>
                 {customers.length === 0 ? (
                   <Text style={styles.noCustomers}>No customers added yet</Text>
                 ) : (
@@ -358,7 +361,7 @@ export default function NewSaleScreen() {
                     </TouchableOpacity>
                   ))
                 )}
-              </View>
+              </View>}
 
               <Text style={styles.label}>Payment Method</Text>
               <View style={styles.paymentRow}>

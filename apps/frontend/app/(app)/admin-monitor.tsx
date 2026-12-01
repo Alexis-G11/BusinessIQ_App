@@ -5,11 +5,15 @@ import { RefreshCw } from 'lucide-react-native';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { ErrorState, LoadingState } from '@/components/ui/States';
-import { backendFeedbackApi, type PilotOverview, type PilotShop } from '@/lib/backend';
+import { Platform } from 'react-native';
+import { backendFeedbackApi, type PilotOverview, type PilotShop, type PlanKey } from '@/lib/backend';
 import { useLayout } from '@/hooks/useLayout';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme';
 
 /** For the BusinessIQ owner only (PLATFORM_ADMIN_EMAILS on the server). */
+
+const PLAN_NAME: Record<PlanKey, string> = { starter: 'Starter', growth: 'Growth', pro: 'Pro' };
+const PLAN_PRICE: Record<PlanKey, number> = { starter: 5, growth: 12, pro: 19 };
 
 const STATUS: Record<PilotShop['status'], { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }> = {
   active: { label: 'Active today', tone: 'success' },
@@ -17,6 +21,8 @@ const STATUS: Record<PilotShop['status'], { label: string; tone: 'success' | 'wa
   inactive: { label: 'Inactive 3+ days', tone: 'danger' },
   'not started': { label: 'Not started', tone: 'neutral' },
 };
+
+const n = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 function utc(s: string | null) {
   if (!s) return null;
@@ -61,6 +67,21 @@ export default function AdminMonitorScreen() {
   }, []);
   useEffect(load, [load]);
 
+  const [saving, setSaving] = useState<string | null>(null);
+  const setPlan = async (shop: PilotShop, plan: PlanKey) => {
+    const msg = `Put ${shop.name} on ${PLAN_NAME[plan]} ($${PLAN_PRICE[plan]}/month) and mark it paid?`;
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && !window.confirm(msg)) return;
+    setSaving(shop.id);
+    try {
+      await backendFeedbackApi.setPlan(shop.id, plan, 'active');
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not change the plan.');
+    } finally {
+      setSaving(null);
+    }
+  };
+
   if (error && !data) return <ErrorState message={error} onRetry={load} />;
   if (!data) return <LoadingState message="Loading the pilot monitor..." />;
 
@@ -93,13 +114,30 @@ export default function AdminMonitorScreen() {
             <Badge label={STATUS[s.status].label} tone={STATUS[s.status].tone} />
           </View>
           <Text style={styles.meta}>
-            Last active {ago(s.last_activity_at)} · {s.members} staff · {s.products} products · {s.entries_last_7_days} records this week
-            {s.days_with_sales !== null ? ` · ${s.days_with_sales} days with sales` : ''}
+            Last active {ago(s.last_activity_at)} · {s.members} staff · {n(s.products, 'product')} · {n(s.entries_last_7_days, 'record')} this week
+            {s.days_with_sales !== null ? ` · ${n(s.days_with_sales, 'day')} with sales` : ''}
           </Text>
           <Text style={styles.meta}>
-            Assistant: {s.assistant_messages_last_7_days} questions this week · Problems: {s.errors_last_7_days} this week
+            Assistant: {n(s.assistant_messages_last_7_days, 'question')} this week · Problems: {s.errors_last_7_days} this week
             {s.open_problem_reports ? ` · ${s.open_problem_reports} problem report${s.open_problem_reports === 1 ? '' : 's'} waiting` : ''}
           </Text>
+          <View style={styles.planRow}>
+            <Text style={styles.meta}>
+              Plan: <Text style={{ fontWeight: fontWeights.semibold, color: colors.text }}>{PLAN_NAME[s.plan] ?? s.plan}</Text>
+              {' · '}{s.subscription_status === 'active' ? 'paid' : s.subscription_status}
+            </Text>
+            <View style={styles.planBtns}>
+              {(['starter', 'growth', 'pro'] as PlanKey[]).map((k) => {
+                const on = s.plan === k && s.subscription_status === 'active';
+                return (
+                  <Pressable key={k} disabled={on || saving === s.id} onPress={() => void setPlan(s, k)} accessibilityRole="button"
+                    style={[styles.planBtn, on && styles.planBtnOn]}>
+                    <Text style={[styles.planBtnText, on && styles.planBtnTextOn]}>{PLAN_NAME[k]} ${PLAN_PRICE[k]}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
           {s.to_fix.length > 0 ? (
             <View style={styles.fixes}>
               <Text style={styles.fixHead}>Their records need:</Text>
@@ -152,6 +190,12 @@ const styles = StyleSheet.create({
   shopHead: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm } as any,
   shopName: { fontSize: fontSizes.lg, fontWeight: fontWeights.semibold, color: colors.text, flexShrink: 1 },
   meta: { fontSize: fontSizes.sm, color: colors.textSecondary, marginTop: 4, lineHeight: 20 },
+  planRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, marginTop: spacing.sm } as any,
+  planBtns: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 } as any,
+  planBtn: { borderWidth: 1, borderColor: colors.border, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
+  planBtnOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  planBtnText: { fontSize: fontSizes.xs, fontWeight: fontWeights.semibold, color: colors.text },
+  planBtnTextOn: { color: '#fff' },
   fixes: { marginTop: spacing.sm, backgroundColor: colors.dangerBg, borderRadius: 8, padding: spacing.sm, gap: 2 },
   fixHead: { fontSize: fontSizes.sm, fontWeight: fontWeights.semibold, color: colors.text },
   fix: { fontSize: fontSizes.sm, color: colors.text, lineHeight: 20 },

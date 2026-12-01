@@ -16,6 +16,7 @@ from app.models.payments import Payment
 from app.models.product import Product
 from app.models.purchases import Purchase
 from app.models.sales import Sale
+from app.plans import limit_error, plan_limits
 from app.permissions import OrgContext, get_org_context, require_permission
 from app.services.audit import record_audit_event
 from app.services.currency import holdings, revalue, round_to_exponent, validate_new_currency, validate_rate
@@ -109,7 +110,11 @@ async def add_currency(body: CurrencyAdd, ctx: OrgContext = Depends(require_perm
     rate = validate_rate(body.rate)
     if await db.scalar(select(BusinessCurrency.id).where(BusinessCurrency.organization_id == ctx.organization_id, BusinessCurrency.currency == code)):
         raise HTTPException(status_code=409, detail=f"{code} is already added.")
-    if await db.scalar(select(func.count()).select_from(BusinessCurrency).where(BusinessCurrency.organization_id == ctx.organization_id)) >= 5:
+    held = await db.scalar(select(func.count()).select_from(BusinessCurrency).where(BusinessCurrency.organization_id == ctx.organization_id))
+    plan = plan_limits(ctx)
+    if held >= plan.max_extra_currencies and plan.max_extra_currencies < 5:
+        raise limit_error("extra currencies" if plan.max_extra_currencies != 1 else "extra currency", plan.max_extra_currencies, plan)
+    if held >= 5:
         raise HTTPException(status_code=422, detail="A business can use up to 5 other currencies.")
     today = await _today(db, ctx.organization_id)
     db.add(BusinessCurrency(organization_id=ctx.organization_id, currency=code, currency_exponent=exponent))

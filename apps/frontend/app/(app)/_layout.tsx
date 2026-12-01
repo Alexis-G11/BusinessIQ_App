@@ -1,17 +1,22 @@
 import React, { useState } from 'react';
 import { Pressable, Text, View, StyleSheet, useWindowDimensions } from 'react-native';
-import { Stack, useRouter, useSegments } from 'expo-router';
+import { Stack, usePathname, useRouter, useSegments } from 'expo-router';
 import { nextRoute, useAuth } from '@/context/AuthContext';
 import { useBusiness } from '@/context/BusinessContext';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { TopBar } from '@/components/layout/TopBar';
 import { LoadingState } from '@/components/ui/States';
+import { UpgradeGate } from '@/components/billing/UpgradeGate';
+import { featureForPath, usePlan } from '@/lib/plans';
 import { colors, fontSizes, fontWeights } from '@/theme';
 
 export default function AppLayout() {
   const { session, loading: authLoading, authError, step } = useAuth();
-  const { businesses, loading: bizLoading } = useBusiness();
+  const { businesses, currentBusiness, loading: bizLoading } = useBusiness();
   const router = useRouter();
+  const pathname = usePathname();
+  const plan = usePlan(currentBusiness?.id);
+  const lockedFeature = (() => { const f = featureForPath(pathname); return f && !plan.has(f) ? f : null; })();
   const segments = useSegments();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -70,6 +75,11 @@ export default function AppLayout() {
         <DeletionBanner />
         <View style={styles.contentArea}>
           <Stack screenOptions={{ headerShown: false }} />
+          {lockedFeature && currentBusiness && plan.status?.effective_plan && (
+            <View style={StyleSheet.absoluteFill}>
+              <UpgradeGate feature={lockedFeature} businessId={currentBusiness.id} currentPlan={plan.status.effective_plan} />
+            </View>
+          )}
         </View>
       </View>
     </View>

@@ -138,6 +138,8 @@ async def pilot_overview(
         shops.append({
             "id": str(o.id),
             "name": o.name,
+            "plan": o.plan,
+            "subscription_status": o.subscription_status,
             "created_at": o.created_at,
             "status": _status(seen, now),
             "last_activity_at": seen,
@@ -172,3 +174,30 @@ async def pilot_overview(
         "shops": shops,
         "problems": problems,
     }
+
+
+class PlanSet(BaseModel):
+    plan: str = Field(pattern="^(starter|growth|pro)$")
+    status: str = Field(default="active", pattern="^(active|trialing|past_due|canceled)$")
+
+
+@router.patch("/admin/organizations/{organization_id}/plan")
+async def set_plan(
+    organization_id: uuid.UUID,
+    body: PlanSet,
+    admin: User = Depends(require_platform_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Owner only: put a business on a plan, e.g. after it paid by mobile money."""
+    from app.services.audit import record_audit_event
+
+    org = await db.get(Organization, organization_id, with_for_update=True)
+    if org is None or org.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Business not found")
+    before = (org.plan, org.subscription_status)
+    org.plan, org.subscription_status = body.plan, body.status
+    record_audit_event(db, organization_id=org.id, actor_user_id=admin.id, action="billing.plan_changed",
+                       target_type="organization", target_id=org.id,
+                       details={"from": {"plan": before[0], "status": before[1]}, "to": {"plan": body.plan, "status": body.status}})
+    await db.commit()
+    return {"id": str(org.id), "plan": org.plan, "subscription_status": org.subscription_status}

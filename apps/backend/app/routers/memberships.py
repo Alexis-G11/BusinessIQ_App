@@ -12,6 +12,7 @@ from app.models.organization import Organization
 from app.models.role import Role, UserRole
 from app.models.user import OrganizationInvitation, OrganizationMembershipEvent, OrganizationUser, User
 from app.permissions import OrgContext, require_permission
+from app.plans import limit_error, plan_limits
 from app.schemas.memberships import (
     InvitationAccept,
     InvitationAccepted,
@@ -202,6 +203,16 @@ async def create_invitation(
     role = await db.scalar(select(Role).where(Role.name == body.role))
     if role is None:
         raise HTTPException(status_code=503, detail="The selected business role is unavailable")
+
+    # Staff seats: active members plus open invitations count against the plan.
+    plan = plan_limits(ctx)
+    members = await db.scalar(select(func.count()).select_from(OrganizationUser).where(
+        OrganizationUser.organization_id == ctx.organization_id, OrganizationUser.revoked_at.is_(None)))
+    pending = await db.scalar(select(func.count()).select_from(OrganizationInvitation).where(
+        OrganizationInvitation.organization_id == ctx.organization_id, OrganizationInvitation.accepted_at.is_(None),
+        OrganizationInvitation.revoked_at.is_(None), OrganizationInvitation.expires_at > func.now()))
+    if (members or 0) + (pending or 0) >= plan.max_users:
+        raise limit_error("people on the team" if plan.max_users != 1 else "person", plan.max_users, plan)
 
     already_member = await db.scalar(
         select(OrganizationUser.id)

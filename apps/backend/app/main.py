@@ -3,6 +3,8 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request
+
+from app.plans import plan_guard
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -122,25 +124,26 @@ async def health_db(db: AsyncSession = Depends(get_db)):
 
 
 # Every business route lives under /api/v1. Add new routers here, one line each.
+# Routers with plan-locked features: plan_guard refuses calls outside the business's plan (app/plans.py).
 app.include_router(auth.router)
 app.include_router(products.router)
 app.include_router(categories.router)
-app.include_router(customers.router)
-app.include_router(suppliers.router)
+app.include_router(customers.router, dependencies=[Depends(plan_guard)])
+app.include_router(suppliers.router, dependencies=[Depends(plan_guard)])
 app.include_router(inventory.router)
-app.include_router(sales.router)
+app.include_router(sales.router, dependencies=[Depends(plan_guard)])
 app.include_router(bookkeeping.router)
-app.include_router(payments.router)
-app.include_router(purchases.router)
+app.include_router(payments.router, dependencies=[Depends(plan_guard)])
+app.include_router(purchases.router, dependencies=[Depends(plan_guard)])
 app.include_router(expenses.router)
 app.include_router(organizations.router)
-app.include_router(reports.router)
+app.include_router(reports.router, dependencies=[Depends(plan_guard)])
 app.include_router(memberships.router)
-app.include_router(audit.router)
-app.include_router(analytics.router)
-app.include_router(assistant.router)
+app.include_router(audit.router, dependencies=[Depends(plan_guard)])
+app.include_router(analytics.router, dependencies=[Depends(plan_guard)])
+app.include_router(assistant.router, dependencies=[Depends(plan_guard)])
 app.include_router(billing.router)
 app.include_router(feedback.router)
 app.include_router(monitor.router)
 app.include_router(business_data.router)
-app.include_router(currencies.router)
+app.include_router(currencies.router, dependencies=[Depends(plan_guard)])

@@ -27,6 +27,7 @@ class OrgContext:
     trial_ends_at: datetime | None
     currency: str
     currency_exponent: int
+    plan: str = "starter"
 
     def can(self, code: str) -> bool:
         # Owners can do everything in their own business.
@@ -94,6 +95,7 @@ async def get_org_context(
         trial_ends_at=organization.trial_ends_at,
         currency=organization.currency,
         currency_exponent=organization.currency_exponent,
+        plan=organization.plan or "starter",
     )
 
 

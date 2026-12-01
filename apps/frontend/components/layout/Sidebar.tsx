@@ -4,6 +4,8 @@ import { useRouter, usePathname } from 'expo-router';
 import { Logo } from '@/components/brand/Logo';
 import { navSections as baseSections } from '@/lib/navigation';
 import { backendFeedbackApi } from '@/lib/backend';
+import { featureForPath, usePlan } from '@/lib/plans';
+import { useBusiness } from '@/context/BusinessContext';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 import * as LucideIcons from 'lucide-react-native';
 
@@ -35,6 +37,8 @@ export function Sidebar({ collapsed, onToggle, onNavigate }: SidebarProps) {
   const router = useRouter();
   const pathname = usePathname();
   const [owner, setOwner] = useState(false);
+  const { currentBusiness } = useBusiness();
+  const plan = usePlan(currentBusiness?.id);
   useEffect(() => {
     let alive = true;
     void isPlatformOwner().then((v) => { if (alive) setOwner(v); });
@@ -93,7 +97,8 @@ export function Sidebar({ collapsed, onToggle, onNavigate }: SidebarProps) {
                   <View style={styles.navIconWrap}>
                     {renderIcon(item.icon, 20, active ? colors.blue : colors.textSecondary)}
                   </View>
-                  {!collapsed && <Text style={[styles.navLabel, active && styles.navLabelActive]}>{item.label}</Text>}
+                  {!collapsed && <Text style={[styles.navLabel, active && styles.navLabelActive, { flex: 1 }]}>{item.label}</Text>}
+                  {!collapsed && !plan.has(featureForPath(item.href)) && renderIcon('Lock', 14, colors.textSecondary)}
                 </TouchableOpacity>
               );
             })}

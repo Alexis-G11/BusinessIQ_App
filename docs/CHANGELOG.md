@@ -1,5 +1,16 @@
 # BusinessIQ Changelog
 
+## 2026-12-01 — Plans: Starter $5, Growth $12, Pro $19
+
+- **Three plans** (`apps/backend/app/plans.py`, the one place to change prices, features and limits):
+  - **Starter, $5/month** (2 people, one currency): Sales & POS and daily totals, products and inventory, expenses, Today and Dashboard with the 14-day forecast, profit and loss, setup guide and data check.
+  - **Growth, $12/month** (5 people, 2 extra currencies): adds POS upload, purchases and suppliers, customers, credit sales, invoices and payments, receivables and payables, stock alerts, Business Health, balance sheet and cash flow, extra currencies.
+  - **Pro, $19/month** (15 people, 5 extra currencies): adds Analytics, the AI Assistant, the team activity log, and WhatsApp voice-note bookkeeping (coming soon).
+- **Who gets what:** while billing is off (the pilot) every business has everything; during a free trial, everything; once paid, the features of its plan. The API enforces it (402 with the plan to buy), not just the menu.
+- **In the app:** locked menu items show a lock; opening one shows what it is, which plan includes it and what that plan adds, with **See plans**. The Plan page shows the three plans side by side and how to pay by mobile money (WhatsApp button if `EXPO_PUBLIC_SUPPORT_WHATSAPP` is set on Vercel). On Starter, the sales screen hides the customer/credit section instead of failing.
+- **Switching a shop's plan:** Owner -> Pilot monitor shows each shop's plan with Starter / Growth / Pro buttons, which set the plan and mark it paid (recorded in the shop's activity log). Database upgrade `d4a7c2e9f1b3` adds `organizations.plan`; businesses already paying are put on Pro.
+- Tests: `tests/test_plans.py`, `tests/integration/test_plans_db.py`.
+
 ## 2026-12-01 — Assistant rides out Gemini's "high demand" errors
 
 - Google returns 503 UNAVAILABLE ("This model is currently experiencing high demand") during spikes. The assistant now treats that, and other temporary server errors, like a rate limit: it retries the same model once after 1.5 s, then the lighter fallback model, then other Flash models the key can use. Only if all are busy does the owner see "busy, try again in a minute".
