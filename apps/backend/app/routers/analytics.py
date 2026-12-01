@@ -14,7 +14,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import Numeric, and_, case, cast, func, or_, select, text
+from sqlalchemy import Date, Numeric, and_, case, cast, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import POOL_CAPACITY, AsyncSessionLocal, engine, get_db
@@ -1026,6 +1026,162 @@ async def _build_dashboard(
         result["money_by_currency"] = []
     result["insights"] = build_insights(result)
     return result
+
+
+LIVE_RECENT_SALES = 8
+
+
+def _sale_revenue_cents():
+    """A sale's revenue (before tax, after discount); negative for a refund."""
+    return (Sale.subtotal_cents - Sale.discount_cents) * _SIGN
+
+
+@router.get("/live")
+async def live(
+    days: int = Query(default=30, ge=7, le=365),
+    from_date: date | None = Query(default=None, alias="from"),
+    to_date: date | None = Query(default=None, alias="to"),
+    ctx: OrgContext = Depends(require_permission("reports.view")),
+    db: AsyncSession = Depends(get_db),
+):
+    """The fast-moving part of the Analytics page.
+
+    - `pulse` changes whenever anything is posted to the books, so the page can
+      poll this small answer often and reload the full dashboard only on a change.
+    - `today`: revenue per hour today, against the same weekday last week.
+    - `heatmap`: revenue by weekday and hour over the period.
+    - `recent_sales`: the latest sales, newest first.
+
+    Hours come from when a sale was recorded. Sales recorded on a later day
+    (a POS upload, a backdated entry) have no real time of day, so they count in
+    the totals elsewhere but are left out of the hour views.
+    """
+    org_id = ctx.organization_id
+    await db.execute(text("SET LOCAL statement_timeout = '15s'"))
+    org = await db.get(Organization, org_id)
+    tz_name = (org.timezone if org else None) or "UTC"
+    try:
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        tz_name, tz = "UTC", ZoneInfo("UTC")
+    today = datetime.now(tz).date()
+
+    if from_date is None and to_date is None:
+        end, start = today, today - timedelta(days=days - 1)
+    elif from_date is None or to_date is None:
+        raise HTTPException(status_code=422, detail="Give both a start and an end date")
+    else:
+        start, end = from_date, min(to_date, today)
+        if start > end:
+            raise HTTPException(status_code=422, detail="The start date must not be after the end date")
+        if (end - start).days + 1 > MAX_RANGE_DAYS:
+            raise HTTPException(status_code=422, detail="Choose a range of at most two years")
+
+    local_ts = func.timezone(tz_name, func.timezone("UTC", Sale.created_at))
+    hour = cast(func.extract("hour", local_ts), Numeric)
+    recorded_same_day = cast(local_ts, Date) == Sale.sale_date
+    revenue = _sale_revenue_cents()
+
+    pulse_row = (await db.execute(
+        select(func.count(JournalEntry.id), func.max(JournalEntry.created_at)).where(JournalEntry.organization_id == org_id)
+    )).one()
+    sale_pulse = (await db.execute(
+        select(func.count(Sale.id), func.max(Sale.created_at)).where(Sale.organization_id == org_id)
+    )).one()
+    pulse = "|".join(str(v) for v in (*pulse_row, *sale_pulse))
+
+    compare_day = today - timedelta(days=7)
+    by_hour: dict[date, list[float]] = {today: [0.0] * 24, compare_day: [0.0] * 24}
+    counts_today = [0] * 24
+    rows = await db.execute(
+        select(Sale.sale_date, hour, func.sum(revenue), func.count(Sale.id))
+        .where(Sale.organization_id == org_id, _COUNTED, Sale.sale_date.in_((today, compare_day)), recorded_same_day)
+        .group_by(Sale.sale_date, hour)
+    )
+    for day, h, rev, n in rows.all():
+        h = int(h)
+        by_hour[day][h] = float(rev or 0) / 100
+        if day == today:
+            counts_today[h] = int(n or 0)
+
+    cells = [[0.0] * 24 for _ in range(7)]
+    cell_counts = [[0] * 24 for _ in range(7)]
+    rows = await db.execute(
+        select(Sale.sale_date, hour, func.sum(revenue), func.count(Sale.id))
+        .where(Sale.organization_id == org_id, _COUNTED, Sale.sale_date >= start, Sale.sale_date <= end, recorded_same_day)
+        .group_by(Sale.sale_date, hour)
+    )
+    timed = 0
+    for day, h, rev, n in rows.all():
+        wd, h = day.weekday(), int(h)
+        cells[wd][h] += float(rev or 0) / 100
+        cell_counts[wd][h] += int(n or 0)
+        timed += int(n or 0)
+    total_sales = int(await db.scalar(
+        select(func.count(Sale.id)).where(
+            Sale.organization_id == org_id, Sale.status == "completed", Sale.sale_date >= start, Sale.sale_date <= end
+        )
+    ) or 0)
+
+    item_count = (
+        select(func.count(SaleItem.id)).where(SaleItem.sale_id == Sale.id).correlate(Sale).scalar_subquery()
+    )
+    first_item = (
+        select(SaleItem.product_name).where(SaleItem.sale_id == Sale.id)
+        .order_by(SaleItem.id).limit(1).correlate(Sale).scalar_subquery()
+    )
+    recent = await db.execute(
+        select(
+            Sale.id, Sale.reference, Sale.sale_date, Sale.created_at, Sale.status, Sale.payment_status,
+            revenue, Sale.total_cents, Customer.name, item_count, first_item,
+        )
+        .outerjoin(Customer, and_(Customer.id == Sale.customer_id, Customer.organization_id == org_id))
+        .where(Sale.organization_id == org_id, _COUNTED)
+        .order_by(Sale.created_at.desc())
+        .limit(LIVE_RECENT_SALES)
+    )
+    recent_sales = []
+    for sid, ref, sdate, created, status, pay, rev, total, cust, items, first in recent.all():
+        created_local = created.replace(tzinfo=timezone.utc).astimezone(tz) if created else None
+        recent_sales.append({
+            "id": str(sid),
+            "reference": ref,
+            "sale_date": sdate.isoformat() if sdate else None,
+            "recorded_at": created_local.isoformat() if created_local else None,
+            "status": status,
+            "payment_status": pay,
+            "revenue": float(rev or 0) / 100,
+            "total": float(total or 0) / 100,
+            "customer": cust,
+            "items": int(items or 0),
+            "first_item": first,
+        })
+
+    now_local = datetime.now(tz)
+    return {
+        "organization_id": str(org_id),
+        "currency": ctx.currency.upper(),
+        "timezone": tz_name,
+        "pulse": pulse,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "period_start": start.isoformat(),
+        "period_end": end.isoformat(),
+        "today": {
+            "date": today.isoformat(),
+            "current_hour": now_local.hour,
+            "by_hour": by_hour[today],
+            "sales_by_hour": counts_today,
+            "compare_date": compare_day.isoformat(),
+            "compare_by_hour": by_hour[compare_day],
+        },
+        "heatmap": {
+            "revenue": cells,
+            "sales": cell_counts,
+            "timed_sales": timed,
+            "total_sales": total_sales,
+        },
+        "recent_sales": recent_sales,
+    }
 
 
 @router.get("/data-check")

@@ -704,7 +704,58 @@ export const backendAnalyticsApi = {
   dataCheck(organizationId: string, fresh = false): Promise<DataCheck> {
     return backendRequest('/analytics/data-check', { organizationId, fresh });
   },
+  live(organizationId: string, query: DashboardQuery, signal?: AbortSignal): Promise<LiveAnalytics> {
+    return backendRequest(livePath(query), { organizationId, signal, fresh: true });
+  },
+  cachedLive(organizationId: string, query: DashboardQuery): LiveAnalytics | undefined {
+    return peekBackendCache<LiveAnalytics>(livePath(query), organizationId);
+  },
 };
+
+function livePath(query: DashboardQuery): string {
+  const params = new URLSearchParams();
+  if (query.from && query.to) {
+    params.set('from', query.from);
+    params.set('to', query.to);
+  } else {
+    params.set('days', String(Math.max(7, query.days ?? 30)));
+  }
+  return `/analytics/live?${params.toString()}`;
+}
+
+export interface LiveSale {
+  id: string;
+  reference: string | null;
+  sale_date: string | null;
+  recorded_at: string | null;
+  status: string;
+  payment_status: string;
+  revenue: number;
+  total: number;
+  customer: string | null;
+  items: number;
+  first_item: string | null;
+}
+
+export interface LiveAnalytics {
+  organization_id: string;
+  currency: string;
+  timezone: string;
+  pulse: string;
+  generated_at: string;
+  period_start: string;
+  period_end: string;
+  today: {
+    date: string;
+    current_hour: number;
+    by_hour: number[];
+    sales_by_hour: number[];
+    compare_date: string;
+    compare_by_hour: number[];
+  };
+  heatmap: { revenue: number[][]; sales: number[][]; timed_sales: number; total_sales: number };
+  recent_sales: LiveSale[];
+}
 
 export interface DataCheckItem {
   key: string;
@@ -756,6 +807,11 @@ export const backendAssistantApi = {
 // ---------------------------------------------------------------------------
 
 export interface BillingStatus {
+  plan: PlanKey;
+  effective_plan: PlanKey;
+  features: string[];
+  max_users: number;
+  max_extra_currencies: number;
   billing_enabled: boolean;
   free_access: boolean;
   subscription_status: string;
@@ -777,7 +833,22 @@ export const backendBillingApi = {
   portal(organizationId: string): Promise<{ url: string }> {
     return backendRequest('/billing/portal-session', { method: 'POST', organizationId });
   },
+  plans(organizationId: string): Promise<{ plans: PlanInfo[]; feature_names: Record<string, string> }> {
+    return backendRequest('/billing/plans', { organizationId });
+  },
 };
+
+export type PlanKey = 'starter' | 'growth' | 'pro';
+
+export interface PlanInfo {
+  key: PlanKey;
+  name: string;
+  price_usd: number;
+  tagline: string;
+  features: string[];
+  max_users: number;
+  max_extra_currencies: number;
+}
 
 // ---------------------------------------------------------------------------
 // Sales recorded in another system (POS export)
@@ -940,11 +1011,16 @@ export const backendFeedbackApi = {
   pilot(): Promise<PilotOverview> {
     return backendRequest('/admin/pilot', { fresh: true });
   },
+  setPlan(organizationId: string, plan: PlanKey, status: 'active' | 'trialing' | 'past_due' | 'canceled' = 'active'): Promise<{ plan: PlanKey; subscription_status: string }> {
+    return backendRequest(`/admin/organizations/${organizationId}/plan`, { method: 'PATCH', body: { plan, status } });
+  },
 };
 
 export interface PilotShop {
   id: string;
   name: string;
+  plan: PlanKey;
+  subscription_status: string;
   created_at: string;
   status: 'active' | 'quiet' | 'inactive' | 'not started';
   last_activity_at: string | null;
