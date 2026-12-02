@@ -1,304 +1,274 @@
-import React, { useState, useCallback, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl } from 'react-native';
+/**
+ * Reports: one period picker (a day, week, month, quarter, year or any dates) for five formal
+ * statements. The preview is the real document: what you see is what prints and what saves as PDF.
+ * Click a line to see the transactions behind it. Updates by itself when new records are posted.
+ */
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { ChevronLeft, ChevronRight, Download, FileSpreadsheet, Lock, Printer, Sparkles, X } from 'lucide-react-native';
 import { useBusiness } from '@/context/BusinessContext';
-import { useSales, useExpenses } from '@/hooks/useBusinessData';
-import { Card } from '@/components/ui/Card';
-import { LoadingState, EmptyState } from '@/components/ui/States';
-import { formatCurrency, formatDate } from '@/lib/format';
-import { backendReportsApi, type BackendBalanceSheet, type BackendCashFlow, type BackendIncomeStatement } from '@/lib/backend';
-import { colors, spacing, fontSizes, fontWeights } from '@/theme';
-import { TrendingUp, TrendingDown, DollarSign, Wallet, ChevronDown, ChevronUp } from 'lucide-react-native';
+import { useLayout } from '@/hooks/useLayout';
+import { usePlan } from '@/lib/plans';
+import { onDataChanged } from '@/lib/events';
+import { Button } from '@/components/ui/Button';
+import {
+  fmtAmount, iso, makePeriod, parse, reportsApi, shift, statementHtml,
+  type Activity, type PeriodMode, type ReportDoc, type ReportKind,
+} from '@/lib/reports';
+import { colors, fontSizes, fontWeights, spacing } from '@/theme';
 
-type ReportType = 'income-statement' | 'balance-sheet' | 'cash-flow' | 'sales-summary' | 'expense-summary';
+const REPORTS: { key: ReportKind; title: string; question: string; full?: boolean }[] = [
+  { key: 'income', title: 'Income statement', question: 'Did I make a profit?' },
+  { key: 'balance', title: 'Balance sheet', question: 'What do I own and owe?', full: true },
+  { key: 'cash', title: 'Cash flow', question: 'Where did my cash go?', full: true },
+  { key: 'sales', title: 'Sales report', question: 'What did I sell?' },
+  { key: 'expenses', title: 'Expenditure report', question: 'What did I spend on?' },
+];
+const MODES: [PeriodMode, string][] = [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['quarter', 'Quarter'], ['year', 'Year'], ['custom', 'Custom']];
+const ASK: Record<ReportKind, string> = {
+  income: 'Explain my income statement for this period: why did profit change and what should I watch?',
+  balance: 'Explain my balance sheet in simple words: what do I own, what do I owe, and is it healthy?',
+  cash: 'Explain my cash flow for this period: why is my cash different from my profit?',
+  sales: 'Explain my sales for this period: what sold best and what changed?',
+  expenses: 'Explain my expenses for this period: which costs grew and where can I save?',
+};
 
-function currentMonthInTimezone(timezone: string, now: Date): { start: string; end: string } {
-  let parts: Record<string, string>;
-  try {
-    parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
-      timeZone: timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(now).map((part) => [part.type, part.value]));
-  } catch {
-    parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
-      timeZone: 'UTC',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(now).map((part) => [part.type, part.value]));
-  }
-  return {
-    start: `${parts.year}-${parts.month}-01`,
-    end: `${parts.year}-${parts.month}-${parts.day}`,
-  };
+function DateInput({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
+  if (Platform.OS !== 'web') return <Text style={styles.small}>{value}</Text>;
+  return React.createElement('input', {
+    type: 'date', value, max: iso(new Date()), 'aria-label': label,
+    onChange: (e: { target: { value: string } }) => e.target.value && onChange(e.target.value),
+    style: { border: `1px solid ${colors.border}`, borderRadius: 8, padding: '8px 10px', fontSize: 15, fontFamily: 'inherit', color: colors.text, background: '#fff' },
+  });
 }
 
 export default function ReportsScreen() {
+  const router = useRouter();
+  const params = useLocalSearchParams<{ report?: string; mode?: string; date?: string }>();
   const { currentBusiness } = useBusiness();
-  const { data: sales, loading: salesLoading } = useSales();
-  const { data: expenses, loading: expensesLoading } = useExpenses();
-  const [statement, setStatement] = useState<BackendIncomeStatement | null>(null);
-  const [balanceSheet, setBalanceSheet] = useState<BackendBalanceSheet | null>(null);
-  const [cashFlow, setCashFlow] = useState<BackendCashFlow | null>(null);
-  const [statementLoading, setStatementLoading] = useState(true);
-  const [statementError, setStatementError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const [openReport, setOpenReport] = useState<ReportType | null>('income-statement');
+  const { isPhone } = useLayout();
+  const { has } = usePlan(currentBusiness?.id);
+  const [kind, setKind] = useState<ReportKind>((REPORTS.find((r) => r.key === params.report)?.key) ?? 'income');
+  const [mode, setMode] = useState<PeriodMode>((MODES.find(([m]) => m === params.mode)?.[0]) ?? 'month');
+  const [anchor, setAnchor] = useState<Date>(params.date ? parse(params.date) : new Date());
+  const [custom, setCustom] = useState({ from: iso(new Date(new Date().getFullYear(), new Date().getMonth(), 1)), to: iso(new Date()) });
+  const [compare, setCompare] = useState(false);
+  const [doc, setDoc] = useState<ReportDoc | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [height, setHeight] = useState(900);
+  const [drill, setDrill] = useState<{ code: string; data: Activity | null } | null>(null);
+  const [excelBusy, setExcelBusy] = useState<string | null>(null);
+  const frame = useRef<HTMLIFrameElement | null>(null);
+  const seq = useRef(0);
+  const org = currentBusiness?.id;
+  const period = useMemo(() => makePeriod(mode, anchor, custom), [mode, anchor, custom]);
+  const locked = !!REPORTS.find((r) => r.key === kind)?.full && !has('full_reports');
+  const isFuture = parse(period.from) > new Date();
 
-  const period = currentMonthInTimezone(currentBusiness?.timezone ?? 'UTC', new Date());
-  const periodStart = period.start;
-  const periodEnd = period.end;
-
-  const loadStatement = useCallback(async () => {
-    if (!currentBusiness) {
-      setStatement(null);
-      setBalanceSheet(null);
-      setStatementLoading(false);
-      return;
-    }
-    setStatementLoading(true);
-    setStatementError(null);
+  const load = useCallback(async (fresh = false) => {
+    if (!org || locked) return;
+    const n = ++seq.current;
+    setLoading(true);
     try {
-      const [income, balance, flow] = await Promise.all([
-        backendReportsApi.incomeStatement(currentBusiness.id, periodStart, periodEnd),
-        backendReportsApi.balanceSheet(currentBusiness.id, periodEnd),
-        backendReportsApi.cashFlow(currentBusiness.id, periodStart, periodEnd).catch(() => null),
-      ]);
-      setStatement(income);
-      setBalanceSheet(balance);
-      setCashFlow(flow);
-    } catch (error) {
-      setStatement(null);
-      setBalanceSheet(null);
-      setStatementError(error instanceof Error ? error.message : 'Could not load the income statement.');
-    } finally {
-      setStatementLoading(false);
-    }
-  }, [currentBusiness?.id, periodStart, periodEnd]);
+      const d = await reportsApi.doc(org, kind, period, compare, fresh);
+      if (n === seq.current) { setDoc(d); setError(null); }
+    } catch (e) {
+      if (n === seq.current) setError(e instanceof Error ? e.message : 'Could not make the report.');
+    } finally { if (n === seq.current) setLoading(false); }
+  }, [org, kind, period, compare, locked]);
+  useEffect(() => { void load(); }, [load]);
+  // New sales, expenses and payments show up by themselves when the period includes today.
+  useEffect(() => onDataChanged(() => { if (doc?.provisional) void load(true); }), [load, doc?.provisional]);
+  useEffect(() => { const t = setInterval(() => { if (doc?.provisional) void load(true); }, 60000); return () => clearInterval(t); }, [load, doc?.provisional]);
 
   useEffect(() => {
-    void loadStatement();
-  }, [loadStatement]);
+    if (Platform.OS !== 'web') return;
+    const onMsg = (e: MessageEvent) => {
+      if (e.data?.biqHeight) setHeight(Math.max(400, Number(e.data.biqHeight) + 24));
+      if (e.data?.biqDrill && org && has('full_reports')) {
+        const code = String(e.data.biqDrill);
+        setDrill({ code, data: null });
+        reportsApi.activity(org, code, period).then((data) => setDrill({ code, data })).catch(() => setDrill(null));
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, [org, period, has]);
 
-  const onRefresh = useCallback(async () => {
-    setRefreshing(true);
-    await loadStatement();
-    setRefreshing(false);
-  }, [loadStatement]);
-
-  if (salesLoading || expensesLoading || statementLoading) return <LoadingState message="Loading reports..." />;
-  if (!currentBusiness) return <EmptyState title="No business selected" message="Select a business to view its reports." />;
-
-  const currency = statement?.currency ?? currentBusiness.currency;
-  const currencyExponent = currentBusiness.currency_exponent ?? 2;
-
-  const completedSales = sales.filter((s) => s.status === 'completed' && (s.sale_date ?? s.created_at.slice(0, 10)) >= periodStart && (s.sale_date ?? s.created_at.slice(0, 10)) <= periodEnd);
-  const periodExpenses = expenses.filter((expense) => expense.expense_date >= periodStart && expense.expense_date <= periodEnd);
-  const totalSalesRevenue = statement ? Number(statement.revenue) : 0;
-  const totalExpensesAmount = statement ? Number(statement.operating_expenses) + Number(statement.other_expenses) : 0;
-  const netIncome = statement ? Number(statement.net_income) : 0;
-
-  const expenseByCat = periodExpenses.reduce((acc, e) => {
-    const key = e.category;
-    acc[key] = (acc[key] || 0) + Number(e.amount);
-    return acc;
-  }, {} as Record<string, number>);
-
-  const reports: { id: ReportType; label: string; desc: string; icon: React.ReactNode }[] = [
-    { id: 'income-statement', label: 'Income Statement', desc: 'Accrual basis · posted journal entries', icon: <TrendingUp size={20} color={colors.blue} /> },
-    { id: 'balance-sheet', label: 'Balance Sheet', desc: `As of ${periodEnd} · current earnings included in equity`, icon: <DollarSign size={20} color={colors.info} /> },
-    { id: 'cash-flow', label: 'Cash Flow Statement', desc: `${periodStart} to ${periodEnd} · where your cash came from and went`, icon: <Wallet size={20} color={colors.success} /> },
-    { id: 'sales-summary', label: 'Sales Summary', desc: 'Completed sales in this period', icon: <DollarSign size={20} color={colors.info} /> },
-    { id: 'expense-summary', label: 'Expense Summary', desc: 'Expenses by category', icon: <TrendingDown size={20} color={colors.danger} /> },
-  ];
+  const html = useMemo(() => (doc ? statementHtml(doc, { interactive: true, cmpLabel: period.cmpLabel }) : ''), [doc, period.cmpLabel]);
+  const print = () => {
+    if (!doc || typeof document === 'undefined') return;
+    // Print the clean document (no hints, no click targets) from a hidden frame.
+    const f = document.createElement('iframe');
+    f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+    document.body.appendChild(f);
+    f.srcdoc = statementHtml(doc, { interactive: false, cmpLabel: period.cmpLabel });
+    f.onload = () => { f.contentWindow?.focus(); f.contentWindow?.print(); setTimeout(() => f.remove(), 60000); };
+  };
+  const excel = async (which: ReportKind | 'all') => {
+    if (!org) return;
+    setExcelBusy(which);
+    try { await reportsApi.excel(org, which, period, compare); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not make the Excel file.'); }
+    finally { setExcelBusy(null); }
+  };
+  const openSource = (type: string | null, id: string | null) => {
+    if (!id) return;
+    if (type === 'sale') { setDrill(null); router.push(`/(app)/invoices/view?sale=${id}` as never); }
+    if (type === 'payment') { setDrill(null); router.push(`/(app)/invoices/view?payment=${id}` as never); }
+  };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
-      <View style={styles.header}>
-        <Text style={styles.pageTitle}>Reports</Text>
-        <Text style={styles.pageSubtitle}>Financial reporting for {currentBusiness.name} · {periodStart} to {periodEnd}</Text>
+    <ScrollView style={styles.page} contentContainerStyle={[styles.content, isPhone && { padding: spacing.md }]}>
+      <Text style={styles.title}>Reports</Text>
+      <Text style={styles.sub}>Formal statements made from your recorded transactions. Pick a report and a period.</Text>
+
+      <View style={styles.reports}>
+        {REPORTS.map((r) => {
+          const lock = r.full && !has('full_reports');
+          return (
+            <Pressable key={r.key} onPress={() => setKind(r.key)} style={[styles.rcard, kind === r.key && styles.rcardOn]} accessibilityRole="tab"
+              accessibilityState={{ selected: kind === r.key }}>
+              <View style={styles.inline}>
+                <Text style={[styles.rtitle, kind === r.key && { color: colors.primary }]}>{r.title}</Text>
+                {lock ? <Lock size={13} color={colors.textSecondary} /> : null}
+              </View>
+              <Text style={styles.rq}>{r.question}</Text>
+            </Pressable>
+          );
+        })}
       </View>
 
-      {statementError && <Text accessibilityRole="alert" style={styles.errorText}>{statementError}</Text>}
-      {statement && <Text style={styles.reportMeta}>Accrual basis · {currency} · Source: posted journal entries</Text>}
-
-      <View style={styles.summaryRow}>
-        <Card style={styles.summaryCard}>
-          <Text style={styles.summaryLabel}>Total Revenue</Text>
-          <Text style={styles.summaryValue}>{statement ? formatCurrency(totalSalesRevenue, currency, currencyExponent) : '—'}</Text>
-        </Card>
-        <Card style={styles.summaryCard}>
-          <Text style={styles.summaryLabel}>Total Expenses (excludes COGS)</Text>
-          <Text style={[styles.summaryValue, { color: colors.danger }]}>{statement ? formatCurrency(totalExpensesAmount, currency, currencyExponent) : '—'}</Text>
-        </Card>
-        <Card style={styles.summaryCard}>
-          <Text style={styles.summaryLabel}>Net Income</Text>
-          <Text style={[styles.summaryValue, { color: netIncome >= 0 ? colors.success : colors.danger }]}>{statement ? formatCurrency(netIncome, currency, currencyExponent) : '—'}</Text>
-        </Card>
+      <View style={styles.bar}>
+        <View style={styles.modes}>
+          {MODES.map(([m, label]) => (
+            <Pressable key={m} onPress={() => setMode(m)} style={[styles.mode, mode === m && styles.modeOn]} accessibilityRole="button">
+              <Text style={[styles.modeText, mode === m && { color: '#fff' }]}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {mode === 'custom' ? (
+          <View style={styles.inline}>
+            <DateInput label="From" value={custom.from} onChange={(v) => setCustom((c) => ({ ...c, from: v }))} />
+            <Text style={styles.small}>to</Text>
+            <DateInput label="To" value={custom.to} onChange={(v) => setCustom((c) => ({ ...c, to: v }))} />
+          </View>
+        ) : (
+          <View style={styles.inline}>
+            <Pressable onPress={() => setAnchor((a) => shift(mode, a, -1))} style={styles.arrow} accessibilityLabel="Previous period"><ChevronLeft size={18} color={colors.text} /></Pressable>
+            <Text style={styles.periodLabel}>{period.label}</Text>
+            <Pressable onPress={() => setAnchor((a) => shift(mode, a, 1))} style={styles.arrow} accessibilityLabel="Next period"><ChevronRight size={18} color={colors.text} /></Pressable>
+            {mode === 'day' ? <DateInput label="Pick a day" value={iso(anchor)} onChange={(v) => setAnchor(parse(v))} /> : null}
+            <Pressable onPress={() => setAnchor(new Date())}><Text style={styles.link}>{mode === 'day' ? 'Today' : `This ${mode}`}</Text></Pressable>
+          </View>
+        )}
+        <Pressable onPress={() => setCompare((v) => !v)} style={styles.inline} accessibilityRole="checkbox" accessibilityState={{ checked: compare }}>
+          <View style={[styles.box, compare && styles.boxOn]}>{compare ? <Text style={styles.tick}>✓</Text> : null}</View>
+          <Text style={styles.compareText}>{`Compare with ${kind === 'balance' ? `the end of ${period.cmpLabel}` : period.cmpLabel}`}</Text>
+        </Pressable>
       </View>
 
-      <Text style={styles.sectionTitle}>Available Reports</Text>
-      {reports.map((report) => {
-        const isOpen = openReport === report.id;
-        return (
-          <Card key={report.id} style={styles.reportCard}>
-            <TouchableOpacity style={styles.reportHeader} onPress={() => setOpenReport(isOpen ? null : report.id)}>
-              <View style={styles.reportIcon}>{report.icon}</View>
-              <View style={styles.reportInfo}>
-                <Text style={styles.reportLabel}>{report.label}</Text>
-                <Text style={styles.reportDesc}>{report.desc}</Text>
-              </View>
-              {isOpen ? <ChevronUp size={18} color={colors.textSecondary} /> : <ChevronDown size={18} color={colors.textSecondary} />}
-            </TouchableOpacity>
+      {locked ? (
+        <View style={styles.locked}>
+          <Lock size={18} color={colors.textSecondary} />
+          <Text style={styles.lockedText}>The balance sheet and cash flow statement are in the Growth plan.</Text>
+          <Pressable onPress={() => router.push('/(app)/billing' as never)}><Text style={styles.link}>See plans</Text></Pressable>
+        </View>
+      ) : (
+        <>
+          <View style={styles.actions}>
+            <Button label="Print" variant="outline" size="sm" onPress={print} disabled={!doc} leftIcon={<Printer size={15} color={colors.text} />} />
+            <Button label="Save as PDF" variant="outline" size="sm" onPress={print} disabled={!doc} leftIcon={<Download size={15} color={colors.text} />} />
+            <Button label="Excel" variant="outline" size="sm" loading={excelBusy === kind} onPress={() => excel(kind)} disabled={!doc} leftIcon={<FileSpreadsheet size={15} color={colors.text} />} />
+            {has('full_reports') ? <Button label="All five in one Excel" variant="ghost" size="sm" loading={excelBusy === 'all'} onPress={() => excel('all')} /> : null}
+            {has('ai_assistant') ? (
+              <Pressable onPress={() => router.push(`/(app)/ai-assistant?q=${encodeURIComponent(`${ASK[kind]} (${period.label})`)}` as never)} style={styles.ask}>
+                <Sparkles size={14} color={colors.primary} /><Text style={styles.askText}>Ask the assistant</Text>
+              </Pressable>
+            ) : null}
+            {loading ? <Text style={styles.small}>Updating…</Text> : null}
+          </View>
+          {Platform.OS === 'web' ? <Text style={styles.small}>{`To save a PDF, choose "Save as PDF" as the printer.${has('full_reports') ? ' Click an underlined line to see the transactions behind it.' : ''}`}</Text> : null}
+          {isFuture ? <Text style={styles.small}>This period has not started yet, so it has no transactions.</Text> : null}
+          {error ? <Text style={styles.err}>{error}</Text> : null}
+          {doc ? (
+            <View style={styles.paperWrap}>
+              {Platform.OS === 'web'
+                ? React.createElement('iframe', { ref: frame, srcDoc: html, title: doc.title, style: { width: '100%', height, border: 0, background: '#fff', display: 'block' } })
+                : <Text style={styles.small}>Open BusinessIQ in a browser to see the formal statement.</Text>}
+            </View>
+          ) : !error ? <Text style={styles.small}>Making the report…</Text> : null}
+        </>
+      )}
 
-            {isOpen && report.id === 'income-statement' && (
-              <View style={styles.reportBody}>
-                {!statement || statement.lines.length === 0 ? <Text style={styles.emptyText}>No posted income-statement activity in this period.</Text> : <>
-                  <StatementRow label="Revenue, net of returns" value={Number(statement.revenue)} currency={currency} exponent={currencyExponent} />
-                  <StatementRow label="Cost of goods sold" value={-Number(statement.cost_of_goods_sold)} currency={currency} exponent={currencyExponent} />
-                  <View style={styles.statementDivider} />
-                  <StatementRow label="Gross profit" value={Number(statement.gross_profit)} currency={currency} exponent={currencyExponent} bold />
-                  <StatementRow label="Operating expenses" value={-Number(statement.operating_expenses)} currency={currency} exponent={currencyExponent} />
-                  <StatementRow label="Operating income" value={Number(statement.operating_income)} currency={currency} exponent={currencyExponent} bold />
-                  <StatementRow label="Other income" value={Number(statement.other_income)} currency={currency} exponent={currencyExponent} />
-                  <StatementRow label="Other expenses" value={-Number(statement.other_expenses)} currency={currency} exponent={currencyExponent} />
-                  <View style={styles.statementDivider} />
-                  <StatementRow label="Net income" value={Number(statement.net_income)} currency={currency} exponent={currencyExponent} bold />
-                </>}
-              </View>
-            )}
-
-            {isOpen && report.id === 'cash-flow' && (
-              <View style={styles.reportBody}>
-                {!cashFlow ? <Text style={styles.emptyText}>The cash-flow statement could not be loaded. Pull down to refresh.</Text> : <>
-                  <StatementRow label={`Cash and bank on ${cashFlow.period_start}`} value={Number(cashFlow.opening_cash)} currency={currency} exponent={currencyExponent} bold />
-                  <View style={styles.statementDivider} />
-                  {cashFlow.sections.length === 0 && <Text style={styles.emptyText}>No money came in or went out in this period.</Text>}
-                  {cashFlow.sections.map((section) => (
-                    <View key={section.key}>
-                      <Text style={styles.cfSection}>{section.label}</Text>
-                      {section.lines.map((line) => <FinancialLine key={line.label} label={line.label} value={Number(line.amount)} currency={currency} exponent={currencyExponent} />)}
-                      <StatementRow label={`Net ${section.label.charAt(0).toLowerCase()}${section.label.slice(1)}`} value={Number(section.total)} currency={currency} exponent={currencyExponent} bold />
-                      <View style={styles.statementDivider} />
+      <Modal visible={!!drill} transparent animationType="fade" onRequestClose={() => setDrill(null)}>
+        <Pressable style={styles.overlay} onPress={() => setDrill(null)}>
+          <Pressable style={styles.sheet} onPress={() => undefined}>
+            <View style={styles.sheetHead}>
+              <Text style={styles.sheetTitle}>{drill?.data?.name ?? 'Transactions'}</Text>
+              <Pressable onPress={() => setDrill(null)} accessibilityLabel="Close"><X size={20} color={colors.text} /></Pressable>
+            </View>
+            <Text style={styles.small}>{`${period.label}${drill?.data ? ` · ${drill.data.total.toLocaleString()} transaction${drill.data.total === 1 ? '' : 's'}${drill.data.total > drill.data.lines.length ? ` (latest ${drill.data.lines.length})` : ''}` : ''}`}</Text>
+            <ScrollView style={{ maxHeight: 460 }}>
+              {!drill?.data ? <Text style={styles.small}>Loading…</Text> : drill.data.lines.length === 0 ? <Text style={styles.small}>No transactions in this period.</Text> : (
+                drill.data.lines.map((l, i) => (
+                  <Pressable key={i} onPress={() => openSource(l.source_type, l.source_id)} style={styles.drillRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.drillDesc} numberOfLines={2}>{l.description || l.entry}</Text>
+                      <Text style={styles.small}>{`${l.date} · ${l.entry}`}</Text>
                     </View>
-                  ))}
-                  <StatementRow label="Net change in cash" value={Number(cashFlow.net_change)} currency={currency} exponent={currencyExponent} bold />
-                  <StatementRow label={`Cash and bank on ${cashFlow.period_end}`} value={Number(cashFlow.closing_cash)} currency={currency} exponent={currencyExponent} bold />
-                  {cashFlow.is_reconciled
-                    ? <Text style={styles.emptyText}>Matches the cash and bank balances in your books.</Text>
-                    : <Text accessibilityRole="alert" style={styles.errorText}>This does not match the cash and bank balances in your books ({formatCurrency(Number(cashFlow.closing_cash_in_books), currency, currencyExponent)}). Review recent entries.</Text>}
-                </>}
-              </View>
-            )}
-
-            {isOpen && report.id === 'balance-sheet' && (
-              <View style={styles.reportBody}>
-                {!balanceSheet?.has_activity ? <Text style={styles.emptyText}>No posted balance-sheet activity exists as of this date.</Text> : <>
-                  <Text style={styles.cfSection}>Assets</Text>
-                  {balanceSheet.assets.map((line) => <FinancialLine key={line.account_code} label={`${line.account_code} ${line.account_name}`} value={Number(line.amount)} currency={currency} exponent={currencyExponent} />)}
-                  <StatementRow label="Total assets" value={Number(balanceSheet.total_assets)} currency={currency} exponent={currencyExponent} bold />
-                  <View style={styles.statementDivider} />
-                  <Text style={styles.cfSection}>Liabilities</Text>
-                  {balanceSheet.liabilities.map((line) => <FinancialLine key={line.account_code} label={`${line.account_code} ${line.account_name}`} value={Number(line.amount)} currency={currency} exponent={currencyExponent} />)}
-                  <StatementRow label="Total liabilities" value={Number(balanceSheet.total_liabilities)} currency={currency} exponent={currencyExponent} bold />
-                  <View style={styles.statementDivider} />
-                  <Text style={styles.cfSection}>Equity</Text>
-                  {balanceSheet.equity_accounts.map((line) => <FinancialLine key={line.account_code} label={`${line.account_code} ${line.account_name}`} value={Number(line.amount)} currency={currency} exponent={currencyExponent} />)}
-                  <StatementRow label="Current earnings" value={Number(balanceSheet.current_earnings)} currency={currency} exponent={currencyExponent} />
-                  <StatementRow label="Total equity" value={Number(balanceSheet.total_equity)} currency={currency} exponent={currencyExponent} bold />
-                  <View style={styles.statementDivider} />
-                  <StatementRow label="Liabilities and equity" value={Number(balanceSheet.liabilities_and_equity)} currency={currency} exponent={currencyExponent} bold />
-                  <StatementRow label="Balance difference" value={Number(balanceSheet.difference)} currency={currency} exponent={currencyExponent} bold />
-                  {!balanceSheet.is_balanced && <Text accessibilityRole="alert" style={styles.errorText}>This statement does not balance. Review posted journals and account setup.</Text>}
-                </>}
-              </View>
-            )}
-
-            {isOpen && report.id === 'sales-summary' && (
-              <View style={styles.reportBody}>
-                {completedSales.length === 0 ? (
-                  <Text style={styles.emptyText}>No completed sales yet.</Text>
-                ) : (
-                  completedSales.slice(0, 20).map((sale) => (
-                    <View key={sale.id} style={styles.listRow}>
-                      <View>
-                        <Text style={styles.listTitle}>{sale.contact_name ?? 'Walk-in'}</Text>
-                        <Text style={styles.listMeta}>{sale.sale_number} · {formatDate(sale.sale_date ?? sale.created_at)}</Text>
-                      </View>
-                      <Text style={styles.listAmount}>{formatCurrency(Number(sale.total), currency, currencyExponent)}</Text>
-                    </View>
-                  ))
-                )}
-              </View>
-            )}
-
-            {isOpen && report.id === 'expense-summary' && (
-              <View style={styles.reportBody}>
-                {Object.entries(expenseByCat).length === 0 ? (
-                  <Text style={styles.emptyText}>No expenses recorded yet.</Text>
-                ) : (
-                  Object.entries(expenseByCat).sort((a, b) => b[1] - a[1]).map(([cat, amount]) => (
-                    <View key={cat} style={styles.statementRow}>
-                      <Text style={styles.statementSubLabel}>{cat.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}</Text>
-                      <Text style={styles.statementSubValue}>{formatCurrency(amount, currency, currencyExponent)}</Text>
-                    </View>
-                  ))
-                )}
-              </View>
-            )}
-          </Card>
-        );
-      })}
+                    <Text style={styles.drillAmt}>{l.debit ? fmtAmount(l.debit, doc?.exponent ?? 2) : ''}</Text>
+                    <Text style={[styles.drillAmt, { color: colors.textSecondary }]}>{l.credit ? `(${fmtAmount(l.credit, doc?.exponent ?? 2)})` : ''}</Text>
+                  </Pressable>
+                ))
+              )}
+            </ScrollView>
+            <Text style={styles.small}>Left column: amounts added to this account (debits). Right: amounts taken off (credits). Tap a sale to open its receipt or invoice.</Text>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background } as any,
-  content: { padding: spacing.xl, gap: spacing.lg } as any,
-  header: { marginBottom: spacing.sm } as any,
-  pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
-  pageSubtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 } as any,
-  summaryRow: { flexDirection: 'row', gap: spacing.md, flexWrap: 'wrap' } as any,
-  summaryCard: { flex: 1, minWidth: 200 } as any,
-  summaryLabel: { fontSize: fontSizes.sm, color: colors.textSecondary, fontWeight: fontWeights.medium } as any,
-  summaryValue: { fontSize: fontSizes.xl, fontWeight: fontWeights.bold, color: colors.text, marginTop: spacing.xs } as any,
-  sectionTitle: { fontSize: fontSizes.lg, fontWeight: fontWeights.semibold, color: colors.text, marginTop: spacing.md } as any,
-  reportCard: { marginBottom: spacing.sm } as any,
-  reportHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.md } as any,
-  reportIcon: { width: 40, height: 40, borderRadius: 8, backgroundColor: colors.mint, alignItems: 'center', justifyContent: 'center' } as any,
-  reportInfo: { flex: 1 } as any,
-  reportLabel: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.text } as any,
-  reportDesc: { fontSize: fontSizes.sm, color: colors.textSecondary, marginTop: 2 } as any,
-  reportBody: { marginTop: spacing.md, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.border } as any,
-  statementRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: spacing.xs } as any,
-  statementLabel: { fontSize: fontSizes.sm, color: colors.text } as any,
-  statementValue: { fontSize: fontSizes.sm, fontWeight: fontWeights.semibold, color: colors.text } as any,
-  statementSubLabel: { fontSize: fontSizes.sm, color: colors.textSecondary, textTransform: 'capitalize' } as any,
-  statementSubValue: { fontSize: fontSizes.sm, color: colors.text } as any,
-  statementDivider: { borderTopWidth: 1, borderTopColor: colors.border, marginVertical: spacing.sm } as any,
-  statementBold: { fontSize: fontSizes.md, fontWeight: fontWeights.bold, color: colors.text } as any,
-  cfSection: { fontSize: fontSizes.xs, fontWeight: fontWeights.semibold, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: spacing.xs, marginTop: spacing.xs } as any,
-  emptyText: { fontSize: fontSizes.sm, color: colors.textSecondary, paddingVertical: spacing.md, textAlign: 'center' } as any,
-  listRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border } as any,
-  listTitle: { fontSize: fontSizes.sm, fontWeight: fontWeights.medium, color: colors.text } as any,
-  listMeta: { fontSize: fontSizes.xs, color: colors.textSecondary, marginTop: 2 } as any,
-  listAmount: { fontSize: fontSizes.sm, fontWeight: fontWeights.semibold, color: colors.text } as any,
-  reportMeta: { fontSize: fontSizes.xs, color: colors.textSecondary },
-  errorText: { color: colors.danger, fontSize: fontSizes.sm },
+  page: { flex: 1, backgroundColor: colors.background },
+  content: { padding: spacing.xl, gap: spacing.md, maxWidth: 1100, width: '100%', alignSelf: 'center', paddingBottom: 60 } as object,
+  title: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text },
+  sub: { fontSize: fontSizes.md, color: colors.textSecondary },
+  reports: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  rcard: { flexGrow: 1, flexBasis: 170, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, backgroundColor: colors.surface, gap: 2 },
+  rcardOn: { borderColor: colors.primary, borderWidth: 2, backgroundColor: '#F3FBF6' },
+  rtitle: { fontSize: 15, fontWeight: fontWeights.semibold, color: colors.text },
+  rq: { fontSize: 13, color: colors.textSecondary },
+  bar: { backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.border, padding: spacing.md, gap: spacing.sm },
+  modes: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  mode: { paddingHorizontal: 13, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: colors.border },
+  modeOn: { backgroundColor: colors.text, borderColor: colors.text },
+  modeText: { fontSize: 13.5, color: colors.text, fontWeight: fontWeights.medium },
+  inline: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  arrow: { width: 34, height: 34, borderRadius: 17, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  periodLabel: { fontSize: 16, fontWeight: fontWeights.semibold, color: colors.text, minWidth: 120 },
+  link: { color: colors.primary, fontSize: 14, fontWeight: fontWeights.semibold, textDecorationLine: 'underline' },
+  box: { width: 20, height: 20, borderRadius: 5, borderWidth: 2, borderColor: colors.borderDark, alignItems: 'center', justifyContent: 'center' },
+  boxOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  tick: { color: '#fff', fontSize: 13, fontWeight: fontWeights.bold, lineHeight: 15 },
+  compareText: { fontSize: 14, color: colors.text },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+  ask: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: colors.border },
+  askText: { fontSize: 13, color: colors.primary, fontWeight: fontWeights.semibold },
+  small: { fontSize: 13, color: colors.textSecondary, lineHeight: 18 },
+  err: { color: colors.danger, fontSize: fontSizes.sm },
+  paperWrap: { backgroundColor: '#fff', borderRadius: 4, borderWidth: 1, borderColor: colors.border, overflow: 'hidden', boxShadow: '0 4px 24px rgba(16,24,40,.08)' } as object,
+  locked: { backgroundColor: colors.surface, borderRadius: 12, padding: spacing.xl, gap: 8, borderWidth: 1, borderColor: colors.border, alignItems: 'flex-start' },
+  lockedText: { fontSize: fontSizes.md, color: colors.text },
+  overlay: { flex: 1, backgroundColor: 'rgba(16,24,40,.45)', alignItems: 'center', justifyContent: 'center', padding: spacing.md },
+  sheet: { backgroundColor: colors.surface, borderRadius: 14, padding: spacing.lg, width: '100%', maxWidth: 640, gap: 8 },
+  sheetHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  sheetTitle: { fontSize: fontSizes.lg, fontWeight: fontWeights.semibold, color: colors.text },
+  drillRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.border },
+  drillDesc: { fontSize: 14, color: colors.text },
+  drillAmt: { width: 110, textAlign: 'right', fontSize: 14, fontWeight: fontWeights.semibold, color: colors.text },
 });
-
-function StatementRow({ label, value, currency, exponent, bold = false }: { label: string; value: number; currency: string; exponent: number; bold?: boolean }) {
-  const style = bold ? styles.statementBold : styles.statementValue;
-  return (
-    <View style={styles.statementRow}>
-      <Text style={bold ? styles.statementBold : styles.statementLabel}>{label}</Text>
-      <Text style={[style, value < 0 ? { color: colors.danger } : null]}>{value < 0 ? `(${formatCurrency(-value, currency, exponent)})` : formatCurrency(value, currency, exponent)}</Text>
-    </View>
-  );
-}
-
-function FinancialLine({ label, value, currency, exponent }: { label: string; value: number; currency: string; exponent: number }) {
-  return <StatementRow label={label} value={value} currency={currency} exponent={exponent} />;
-}
