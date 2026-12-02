@@ -32,6 +32,7 @@ class Sale(Base):
     invoice_number: Mapped[str | None] = mapped_column(String(30), nullable=True)  # INV-2026-0001
     receipt_number: Mapped[str | None] = mapped_column(String(30), nullable=True)  # RCT-2026-0001
     due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    return_of_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("sales.id"), nullable=True)  # a return of this sale
     sale_date: Mapped[date] = mapped_column(Date, default=date.today)
     status: Mapped[str] = mapped_column(String, default="completed")  # completed|refunded|voided
     subtotal_cents: Mapped[int] = mapped_column(BigInteger, default=0)

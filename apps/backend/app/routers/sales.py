@@ -401,3 +401,33 @@ async def import_sales(
         errors=[SalesImportIssue(**e) for e in result.errors],
         warnings=[SalesImportIssue(**w) for w in result.warnings],
     )
+
+
+class ReturnLineIn(BaseModel):
+    product_id: uuid.UUID
+    quantity: int = Field(gt=0)
+
+
+class ReturnIn(BaseModel):
+    items: list[ReturnLineIn] = Field(min_length=1, max_length=200)
+    refund: Literal["cash", "mobile_money", "bank", "card", "credit"]
+    restock: bool = True
+    note: str | None = Field(default=None, max_length=500)
+
+
+@router.post("/{sale_id}/return", status_code=201)
+async def return_goods(
+    sale_id: uuid.UUID,
+    body: ReturnIn,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=128),
+    ctx: OrgContext = Depends(require_permission("sales.create")),
+    db: AsyncSession = Depends(get_db),
+):
+    """A customer brings goods back: money back (cash, mobile money, bank, card) or less owed on the sale ("credit")."""
+    from app.services.returns import ReturnLine, create_return
+
+    ret, created = await create_return(
+        db, organization_id=ctx.organization_id, user_id=ctx.user.id, sale_id=sale_id,
+        lines=[ReturnLine(i.product_id, i.quantity) for i in body.items], refund=body.refund, restock=body.restock,
+        note=body.note, idempotency_key=idempotency_key)
+    return {"id": str(ret.id), "reference": ret.reference, "total_cents": ret.total_cents, "created": created}

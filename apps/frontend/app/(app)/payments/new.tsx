@@ -17,7 +17,7 @@ import type { ContactType, PaymentMethod } from '@/types';
 
 export default function NewPaymentScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ customer?: string; sale?: string; owed?: string }>();
+  const params = useLocalSearchParams<{ customer?: string; sale?: string; owed?: string; supplier?: string }>();
   const { currentBusiness } = useBusiness();
   const cur = useCurrencies();
   const [payCurrency, setPayCurrency] = useState<string | null>(null);
@@ -38,11 +38,12 @@ export default function NewPaymentScreen() {
   // Opened from an invoice: that customer and what is still owed are filled in.
   useEffect(() => {
     if (params.customer) setContactId(params.customer);
+    if (params.supplier) { setPaymentType('supplier'); setContactId(params.supplier); }
     if (params.owed && currentBusiness) {
       const exp = currentBusiness.currency_exponent ?? 2;
       setAmount((Number(params.owed) / 100).toFixed(exp));
     }
-  }, [params.customer, params.owed, currentBusiness]);
+  }, [params.customer, params.supplier, params.owed, currentBusiness]);
   const { data: suppliers } = useContacts('supplier');
   const contacts = paymentType === 'customer' ? customers : suppliers;
 

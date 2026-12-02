@@ -2,14 +2,15 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, Query, Response
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models.accounting import Account
 from app.models.expenses import Expense, ExpenseCategory
+from app.models.money import ExpenseAttachment
 from app.models.payments import Payment, PaymentAllocation
 from app.models.supplier import Supplier
 from app.permissions import OrgContext, require_permission
@@ -49,6 +50,7 @@ class ExpenseIn(BaseModel):
     description: str = Field(min_length=1, max_length=1000)
     notes: str | None = Field(default=None, max_length=4000)
     currency: str | None = Field(default=None, max_length=3)  # amounts above are in this currency; None = main
+    due_date: date | None = None  # when an unpaid bill should be paid (default: the usual supplier terms)
 
 
 class ExpenseOut(BaseModel):
@@ -69,6 +71,10 @@ class ExpenseOut(BaseModel):
     created_at: datetime
     currency: str | None = None
     amount_foreign_cents: int | None = None
+    reference: str | None = None
+    due_date: date | None = None
+    days_overdue: int = 0
+    attachments: int = 0
 
 
 class ExpenseSummaryRow(BaseModel):
@@ -141,6 +147,8 @@ async def _expense_out(
         balance_cents=expense.amount_cents - expense.amount_paid_cents,
         payment_status="paid"
         if expense.amount_paid_cents == expense.amount_cents
+        else "overdue"
+        if expense.due_date is not None and expense.due_date < date.today()
         else "unpaid"
         if expense.amount_paid_cents == 0
         else "partial",
@@ -152,6 +160,12 @@ async def _expense_out(
         created_at=expense.created_at,
         currency=expense.currency,
         amount_foreign_cents=expense.amount_foreign_cents,
+        reference=expense.reference,
+        due_date=expense.due_date,
+        days_overdue=max(0, (date.today() - expense.due_date).days)
+        if expense.due_date is not None and expense.amount_paid_cents < expense.amount_cents else 0,
+        attachments=int(await db.scalar(select(func.count()).select_from(ExpenseAttachment).where(
+            ExpenseAttachment.expense_id == expense.id)) or 0),
     )
 
 
@@ -244,6 +258,7 @@ async def add_expense(
         notes=body.notes.strip() if body.notes and body.notes.strip() else None,
         idempotency_key=idempotency_key,
         currency=body.currency,
+        due_date=body.due_date,
     )
     if not created:
         response.status_code = 200
@@ -257,6 +272,8 @@ async def list_expenses(
     supplier_id: uuid.UUID | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    status: Literal["all", "paid", "unpaid", "overdue"] = "all",
+    q: str | None = Query(default=None, max_length=100),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     ctx: OrgContext = Depends(require_permission("expenses.view")),
@@ -284,6 +301,16 @@ async def list_expenses(
         stmt = stmt.where(Expense.incurred_at >= date_from)
     if date_to is not None:
         stmt = stmt.where(Expense.incurred_at <= date_to)
+    if status == "paid":
+        stmt = stmt.where(Expense.amount_paid_cents >= Expense.amount_cents)
+    elif status == "unpaid":
+        stmt = stmt.where(Expense.amount_paid_cents < Expense.amount_cents)
+    elif status == "overdue":
+        stmt = stmt.where(Expense.amount_paid_cents < Expense.amount_cents, Expense.due_date < date.today())
+    if q and q.strip():
+        like = f"%{q.strip().lower()}%"
+        stmt = stmt.where(or_(func.lower(Expense.description).like(like), func.lower(Expense.reference).like(like),
+                              func.lower(ExpenseCategory.name).like(like), func.lower(Supplier.name).like(like)))
     rows = (
         await db.execute(
             stmt.order_by(Expense.incurred_at.desc(), Expense.created_at.desc())
@@ -339,3 +366,123 @@ async def expense_summary(
         count=sum(category.count for category in categories),
         categories=categories,
     )
+
+
+
+# ---------------------------------------------------------------- overview, edits and receipts
+
+@router.get("/expenses/overview")
+async def expenses_overview(
+    date_from: date, date_to: date, prev_from: date | None = None, prev_to: date | None = None,
+    ctx: OrgContext = Depends(require_permission("expenses.view")), db: AsyncSession = Depends(get_db),
+):
+    """Totals for a period (and the previous one): recognised, paid, still owed, overdue, count, by category."""
+    async def totals(a: date, b: date):
+        r = (await db.execute(select(func.count(), func.coalesce(func.sum(Expense.amount_cents), 0),
+                                     func.coalesce(func.sum(Expense.amount_paid_cents), 0))
+                              .where(Expense.organization_id == ctx.organization_id, Expense.incurred_at >= a,
+                                     Expense.incurred_at <= b))).one()
+        return {"count": int(r[0]), "total_cents": int(r[1]), "paid_cents": int(r[2]), "unpaid_cents": int(r[1]) - int(r[2])}
+    cur = await totals(date_from, date_to)
+    prev = await totals(prev_from, prev_to) if prev_from and prev_to else None
+    overdue = await db.scalar(select(func.coalesce(func.sum(Expense.amount_cents - Expense.amount_paid_cents), 0)).where(
+        Expense.organization_id == ctx.organization_id, Expense.amount_paid_cents < Expense.amount_cents,
+        Expense.due_date < date.today()))
+    cats = (await db.execute(
+        select(ExpenseCategory.name, func.sum(Expense.amount_cents), func.count())
+        .join(ExpenseCategory, ExpenseCategory.id == Expense.category_id)
+        .where(Expense.organization_id == ctx.organization_id, Expense.incurred_at >= date_from, Expense.incurred_at <= date_to)
+        .group_by(ExpenseCategory.name).order_by(func.sum(Expense.amount_cents).desc()))).all()
+    return {"current": cur, "previous": prev, "overdue_cents": int(overdue or 0),
+            "categories": [{"name": n, "total_cents": int(t), "count": int(c)} for n, t, c in cats]}
+
+
+class ExpensePatch(BaseModel):
+    description: str | None = Field(default=None, min_length=1, max_length=1000)
+    notes: str | None = Field(default=None, max_length=4000)
+    due_date: date | None = None
+
+
+@router.patch("/expenses/{expense_id}", response_model=ExpenseOut)
+async def edit_expense(
+    expense_id: uuid.UUID, body: ExpensePatch,
+    ctx: OrgContext = Depends(require_permission("expenses.create")), db: AsyncSession = Depends(get_db),
+):
+    """Change the words and the due date. Amounts and categories are in the books: correct those with a new entry."""
+    from app.services.audit import record_audit_event
+
+    e = await db.scalar(select(Expense).where(Expense.id == expense_id, Expense.organization_id == ctx.organization_id))
+    if e is None:
+        raise HTTPException(404, "Expense not found")
+    changes = {}
+    if body.description is not None:
+        changes["description"] = [e.description, body.description.strip()]
+        e.description = body.description.strip()
+    if body.notes is not None:
+        e.notes = body.notes.strip() or None
+        changes["notes"] = True
+    if body.due_date is not None:
+        if body.due_date < e.incurred_at:
+            raise HTTPException(422, "The due date can't be before the expense date.")
+        changes["due_date"] = [e.due_date.isoformat() if e.due_date else None, body.due_date.isoformat()]
+        e.due_date = body.due_date
+    record_audit_event(db, organization_id=ctx.organization_id, actor_user_id=ctx.user.id, action="expense.edited",
+                       target_type="expense", target_id=e.id, details=changes)
+    await db.commit()
+    return await _expense_out(db, ctx.organization_id, e)
+
+
+ALLOWED = {"image/jpeg", "image/png", "image/webp", "application/pdf"}
+MAX_ATTACHMENT = 3 * 1024 * 1024
+
+
+@router.post("/expenses/{expense_id}/attachments", status_code=201)
+async def add_attachment(
+    expense_id: uuid.UUID, file: UploadFile = File(...),
+    ctx: OrgContext = Depends(require_permission("expenses.create")), db: AsyncSession = Depends(get_db),
+):
+    """A photo or PDF of the receipt (up to 3 MB)."""
+    e = await db.scalar(select(Expense.id).where(Expense.id == expense_id, Expense.organization_id == ctx.organization_id))
+    if e is None:
+        raise HTTPException(404, "Expense not found")
+    ctype = (file.content_type or "").lower()
+    if ctype not in ALLOWED:
+        raise HTTPException(422, "Attach a photo (JPG, PNG) or a PDF.")
+    data = await file.read(MAX_ATTACHMENT + 1)
+    if len(data) > MAX_ATTACHMENT:
+        raise HTTPException(422, "The file is too big: up to 3 MB. Take the photo again at a lower size.")
+    count = await db.scalar(select(func.count()).select_from(ExpenseAttachment).where(ExpenseAttachment.expense_id == expense_id))
+    if count >= 5:
+        raise HTTPException(422, "Up to 5 files per expense.")
+    a = ExpenseAttachment(organization_id=ctx.organization_id, expense_id=expense_id,
+                          filename=(file.filename or "receipt")[:200], content_type=ctype, size=len(data), data=data,
+                          created_by=ctx.user.id)
+    db.add(a)
+    await db.commit()
+    return {"id": str(a.id), "filename": a.filename, "size": a.size, "content_type": a.content_type}
+
+
+@router.get("/expenses/{expense_id}/attachments")
+async def list_attachments(
+    expense_id: uuid.UUID,
+    ctx: OrgContext = Depends(require_permission("expenses.view")), db: AsyncSession = Depends(get_db),
+):
+    rows = (await db.execute(select(ExpenseAttachment.id, ExpenseAttachment.filename, ExpenseAttachment.size,
+                                    ExpenseAttachment.content_type, ExpenseAttachment.created_at)
+                             .where(ExpenseAttachment.expense_id == expense_id,
+                                    ExpenseAttachment.organization_id == ctx.organization_id)
+                             .order_by(ExpenseAttachment.created_at))).all()
+    return [{"id": str(i), "filename": f, "size": s, "content_type": c, "created_at": t.isoformat()} for i, f, s, c, t in rows]
+
+
+@router.get("/expenses/attachments/{attachment_id}")
+async def get_attachment(
+    attachment_id: uuid.UUID,
+    ctx: OrgContext = Depends(require_permission("expenses.view")), db: AsyncSession = Depends(get_db),
+):
+    a = await db.scalar(select(ExpenseAttachment).where(ExpenseAttachment.id == attachment_id,
+                                                        ExpenseAttachment.organization_id == ctx.organization_id))
+    if a is None:
+        raise HTTPException(404, "File not found")
+    return Response(content=a.data, media_type=a.content_type,
+                    headers={"Content-Disposition": f'inline; filename="{a.filename}"', "Cache-Control": "private, max-age=300"})

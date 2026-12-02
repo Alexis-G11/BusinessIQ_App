@@ -11,6 +11,10 @@ import { useCurrencies } from '@/hooks/useCurrencies';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 import { expenseApi } from '@/lib/api';
 import { createIdempotencyKey } from '@/lib/backend';
+import { useContacts } from '@/hooks/useBusinessData';
+import { SearchPicker } from '@/components/ui/SearchPicker';
+import { DateField } from '@/components/finance/RangeBar';
+import { isoDay } from '@/lib/finance';
 
 const CATEGORIES = [
   { value: 'rent', label: 'Rent' },
@@ -44,6 +48,10 @@ export default function NewExpenseScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const { data: suppliers } = useContacts('supplier');
+  const [unpaid, setUnpaid] = useState(false);
+  const [supplierId, setSupplierId] = useState<string | null>(null);
+  const [dueDays, setDueDays] = useState<number | null>(30);
   const [form, setForm] = useState({
     description: '',
     amount: '',
@@ -69,6 +77,10 @@ export default function NewExpenseScreen() {
       return;
     }
 
+    if (unpaid && !supplierId) {
+      setError('Choose who you owe this to, so it shows in Payables.');
+      return;
+    }
     setLoading(true);
     setError(null);
 
@@ -81,6 +93,9 @@ export default function NewExpenseScreen() {
         expense_date: form.expense_date,
         notes: form.notes.trim() || null,
         currency: payIn === cur.main ? null : payIn,
+        unpaid,
+        supplier_id: supplierId,
+        due_date: unpaid && dueDays !== null ? isoDay(new Date(new Date(`${form.expense_date}T00:00:00`).getTime() + dueDays * 86400000)) : null,
       }, idempotencyKey.current, cur.exponentOf(payIn));
       router.replace('/(app)/expenses');
     } catch (e) {
@@ -125,20 +140,55 @@ export default function NewExpenseScreen() {
           ))}
         </View>
 
-        <Text style={styles.label}>Payment Method</Text>
+        <Text style={styles.label}>Is it paid?</Text>
         <View style={styles.chipRow}>
-          {PAYMENT_METHODS.map((method) => (
-            <TouchableOpacity
-              key={method.value}
-              onPress={() => update('payment_method', method.value)}
-              style={[styles.chip, form.payment_method === method.value && styles.chipSelected]}
-            >
-              <Text style={[styles.chipLabel, form.payment_method === method.value && styles.chipLabelSelected]}>{method.label}</Text>
+          {[[false, 'Paid now'], [true, 'Not paid yet (I owe it)']].map(([v, label]) => (
+            <TouchableOpacity key={String(v)} onPress={() => { idempotencyKey.current = createIdempotencyKey(); setUnpaid(v as boolean); }}
+              style={[styles.chip, unpaid === v && styles.chipSelected]}>
+              <Text style={[styles.chipLabel, unpaid === v && styles.chipLabelSelected]}>{label as string}</Text>
             </TouchableOpacity>
           ))}
         </View>
+        {!unpaid ? (
+          <>
+            <Text style={styles.label}>How was it paid?</Text>
+            <View style={styles.chipRow}>
+              {PAYMENT_METHODS.map((method) => (
+                <TouchableOpacity
+                  key={method.value}
+                  onPress={() => update('payment_method', method.value)}
+                  style={[styles.chip, form.payment_method === method.value && styles.chipSelected]}
+                >
+                  <Text style={[styles.chipLabel, form.payment_method === method.value && styles.chipLabelSelected]}>{method.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </>
+        ) : (
+          <>
+            <Text style={styles.hint}>It still counts as an expense now, and shows in Payables until you pay it.</Text>
+            <Text style={styles.label}>When must it be paid?</Text>
+            <View style={styles.chipRow}>
+              {[[7, 'In 7 days'], [14, 'In 14 days'], [30, 'In 30 days'], [0, 'Today']].map(([d, label]) => (
+                <TouchableOpacity key={String(d)} onPress={() => setDueDays(d as number)} style={[styles.chip, dueDays === d && styles.chipSelected]}>
+                  <Text style={[styles.chipLabel, dueDays === d && styles.chipLabelSelected]}>{label as string}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </>
+        )}
+        <SearchPicker
+          label={unpaid ? 'Who do you owe? *' : 'Paid to (optional)'}
+          value={supplierId}
+          items={(suppliers ?? []).map((x) => ({ key: x.id, label: x.name, detail: x.phone ?? undefined }))}
+          onChange={setSupplierId}
+          placeholder="Choose a supplier"
+          searchPlaceholder="Find a supplier"
+          hint={unpaid && !(suppliers ?? []).length ? 'Add the supplier first in Contacts.' : undefined}
+        />
 
-        <Input label="Date" value={form.expense_date} onChangeText={(v) => update('expense_date', v)} placeholder="YYYY-MM-DD" />
+        <Text style={styles.label}>Date</Text>
+        <DateField label="Date" value={form.expense_date} onChange={(v) => update('expense_date', v)} />
         <Input label="Notes" value={form.notes} onChangeText={(v) => update('notes', v)} placeholder="Additional notes..." multiline numberOfLines={3} />
 
         <View style={styles.buttonRow}>
@@ -164,5 +214,6 @@ const styles = StyleSheet.create({
   chipSelected: { borderColor: colors.blue, backgroundColor: colors.mint } as any,
   chipLabel: { fontSize: fontSizes.sm, color: colors.text } as any,
   chipLabelSelected: { color: colors.blue, fontWeight: fontWeights.semibold } as any,
+  hint: { fontSize: fontSizes.sm, color: colors.textSecondary, marginBottom: spacing.sm } as any,
   buttonRow: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.lg } as any,
 });

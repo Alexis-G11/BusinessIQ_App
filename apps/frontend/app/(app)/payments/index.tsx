@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { LoadingState, EmptyState } from '@/components/ui/States';
 import { formatCurrency, formatDate } from '@/lib/format';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
-import { Plus, Search, CreditCard, ArrowDownToLine, ArrowUpFromLine } from 'lucide-react-native';
+import { Plus, Search, CreditCard, ArrowDownToLine, ArrowUpFromLine, ArrowLeftRight } from 'lucide-react-native';
 
 export default function PaymentsScreen() {
   const router = useRouter();
@@ -33,6 +33,7 @@ export default function PaymentsScreen() {
           <Text style={styles.pageTitle}>Payments</Text>
           <Text style={styles.pageSubtitle}>{payments.length} payment records</Text>
         </View>
+        <Button label="Owner money, transfers, loans" variant="outline" onPress={() => router.push('/(app)/money' as any)} leftIcon={<ArrowLeftRight size={16} color={colors.text} />} />
         <Button label="Record Payment" onPress={() => router.push('/(app)/payments/new' as any)} leftIcon={<Plus size={18} color={colors.textInverse} />} />
       </View>
 

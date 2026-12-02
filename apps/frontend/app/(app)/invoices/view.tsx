@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, CalendarClock, Download, FilePlus2, HandCoins, MessageCircle, Plus, Printer } from 'lucide-react-native';
+import { ArrowLeft, CalendarClock, Undo2, Download, FilePlus2, HandCoins, MessageCircle, Plus, Printer } from 'lucide-react-native';
 import { useBusiness } from '@/context/BusinessContext';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -9,6 +9,7 @@ import { ErrorState, LoadingState } from '@/components/ui/States';
 import { documentsApi, type DocumentDetail } from '@/lib/backend';
 import { documentHtml, documentText, money } from '@/lib/documentHtml';
 import { onDataChanged } from '@/lib/events';
+import { ReturnGoods } from '@/components/finance/ReturnGoods';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme';
 
 export default function DocumentScreen() {
@@ -19,6 +20,8 @@ export default function DocumentScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editDue, setEditDue] = useState<string | null>(null);
+  const [returning, setReturning] = useState(false);
+  const [returned, setReturned] = useState<string | null>(null);
   const [frameHeight, setFrameHeight] = useState(900);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
 
@@ -123,10 +126,18 @@ export default function DocumentScreen() {
         {isInvoice && doc.balance_cents > 0 ? (
           <Button label="Change due date" variant="outline" onPress={() => setEditDue(doc.due_date ?? '')} leftIcon={<CalendarClock size={16} color={colors.text} />} />
         ) : null}
+        {doc.sale_id && !payment ? (
+          <Button label="Goods returned" variant="outline" onPress={() => setReturning(true)} leftIcon={<Undo2 size={16} color={colors.text} />} />
+        ) : null}
         {!isInvoice && doc.sale_id && !doc.related.some((r) => r.kind === 'invoice') ? (
           <Button label="Issue invoice too" variant="outline" loading={busy} onPress={issueInvoice} leftIcon={<FilePlus2 size={16} color={colors.text} />} />
         ) : null}
       </View>
+      {returned ? <Text style={styles.hint}>{`Return ${returned} saved. Sales, cash and stock are updated.`}</Text> : null}
+      {returning && doc.sale_id ? (
+        <ReturnGoods org={currentBusiness.id} saleId={doc.sale_id} owed={doc.balance_cents} money={m}
+          onClose={() => setReturning(false)} onDone={(ref) => { setReturning(false); setReturned(ref); void load(); }} />
+      ) : null}
       {Platform.OS === 'web' ? <Text style={styles.hint}>To save a PDF, choose “Save as PDF” as the printer.</Text> : null}
 
       {editDue !== null ? (

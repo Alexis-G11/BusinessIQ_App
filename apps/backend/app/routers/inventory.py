@@ -203,6 +203,31 @@ async def create_adjustment(
     )
     db.add(movement)
     await db.flush()
+    # The books follow the shelf: a loss moves its cost from Stock to Cost of goods sold (as the stock count
+    # does); stock found moves it back. Valued at the product's buying price.
+    value_cents = abs(change) * int(product.cost_price_cents or 0)
+    if value_cents:
+        from decimal import Decimal
+        from app.models.accounting import Account
+        from app.services.accounting.journal_service import JournalLineInput, create_and_post_journal_entry
+
+        acct = dict((await db.execute(select(Account.account_code, Account.id).where(
+            Account.organization_id == ctx.organization_id, Account.account_code.in_(["1200", "5000"])))).all())
+        if "1200" in acct and "5000" in acct:
+            amount = Decimal(value_cents) / 100
+            inv, cogs = acct["1200"], acct["5000"]
+            lines = ([JournalLineInput(cogs, debit=amount, product_id=product.id), JournalLineInput(inv, credit=amount, product_id=product.id)]
+                     if change < 0 else
+                     [JournalLineInput(inv, debit=amount, product_id=product.id), JournalLineInput(cogs, credit=amount, product_id=product.id)])
+            words = {"damaged": "damaged", "expired": "expired", "lost": "lost", "count_correction": "count fix",
+                     "found": "found", "other": "other"}
+            from app.routers.analytics import business_today
+
+            await create_and_post_journal_entry(
+                db, ctx.organization_id, await business_today(db, ctx.organization_id), lines,
+                description=f"Stock {'written off' if change < 0 else 'added'} ({words.get(body.reason, body.reason)}): "
+                            f"{abs(change)} x {product.name}", source_type="inventory_adjustment", source_id=movement.id,
+                posted_by=ctx.user.id, commit=False)
     record_audit_event(
         db,
         organization_id=ctx.organization_id,

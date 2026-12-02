@@ -740,7 +740,8 @@ export const expenseApi = {
 
   async create(
     businessId: string,
-    data: Partial<Omit<Expense, 'amount'>> & { amount?: number | string; currency?: string | null },
+    data: Partial<Omit<Expense, 'amount'>> & { amount?: number | string; currency?: string | null;
+      unpaid?: boolean; supplier_id?: string | null; due_date?: string | null },
     idempotencyKey = createIdempotencyKey(),
     currencyExponent = 2,
   ): Promise<Expense> {
@@ -768,10 +769,11 @@ export const expenseApi = {
       body: {
         category_id: categoryId,
         amount_cents: amountCents,
-        amount_paid_cents: amountCents,
-        payment_method: paymentMethod,
+        amount_paid_cents: data.unpaid ? 0 : amountCents,
+        payment_method: data.unpaid ? null : paymentMethod,
         incurred_at: data.expense_date ?? new Date().toISOString().slice(0, 10),
-        supplier_id: null,
+        supplier_id: data.supplier_id ?? null,
+        due_date: data.unpaid ? data.due_date ?? null : null,
         description: data.description ?? '',
         notes: data.notes ?? null,
         currency: data.currency ?? null,
