@@ -37,6 +37,7 @@ from app.routers import (
     sales,
     suppliers,
     whatsapp,
+    stock,
     documents,
 )
 from app.security import SecurityHeadersMiddleware
@@ -150,5 +151,7 @@ app.include_router(documents.router, dependencies=[Depends(plan_guard)])
 app.include_router(monitor.router)
 # Not behind plan_guard: Meta's webhook has no signed-in user. The plan is checked per message.
 app.include_router(whatsapp.router)
+app.include_router(stock.router, dependencies=[Depends(plan_guard)])
+app.include_router(stock.cron_router)
 app.include_router(business_data.router)
 app.include_router(currencies.router, dependencies=[Depends(plan_guard)])

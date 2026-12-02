@@ -1,0 +1,24 @@
+name: Daily stock alert emails
+
+# Wakes the BusinessIQ server once a day and asks it to email each business that turned alerts on.
+# Needs one repository secret: CRON_SECRET (the same value as CRON_SECRET in Render).
+on:
+  schedule:
+    - cron: "0 6 * * *"   # 06:00 UTC = 08:00 in Kigali, 06:00 in Monrovia
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send today's stock alerts
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then echo "Add CRON_SECRET in GitHub: Settings, Secrets and variables, Actions."; exit 1; fi
+          curl --fail-with-body --silent --show-error --retry 4 --retry-delay 30 --retry-all-errors --max-time 180 \
+            -X POST -H "X-Cron-Secret: $CRON_SECRET" \
+            https://businessiq-app.onrender.com/api/v1/stock/alerts/run

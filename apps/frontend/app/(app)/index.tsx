@@ -164,7 +164,7 @@ export default function DashboardScreen() {
               <ExpensePanel data={data} money={money} compact={compact} />
             </View>
             <View style={[styles.card, desktop ? { flex: 3.4 } : styles.full]}>
-              <HealthPanel data={data} compact={compact} onAlerts={() => router.push('/(app)/alerts' as never)} />
+              <HealthPanel data={data} compact={compact} onAlerts={() => router.push('/(app)/stock?tab=low' as never)} />
             </View>
           </View>
           {(data.money_by_currency?.length ?? 0) > 0 && (

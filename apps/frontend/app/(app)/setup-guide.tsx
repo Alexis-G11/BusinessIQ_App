@@ -45,7 +45,7 @@ const MANUAL: Section[] = [
     steps: [
       'Count everything on the same day, before you sell anything that day.',
       'Count the shelves and the store room. Do not guess, and do not copy an old list.',
-      'Enter the count as the product\'s stock when you add it, or later with Inventory, then Count stock.',
+      'Enter the count as the product\'s stock when you add it, or later in Stock: open the product, choose Change the number, then Count fix.',
       'If you skip this, BusinessIQ will show stock below zero and the stock alerts will be wrong.',
     ],
   },
@@ -79,7 +79,7 @@ const MANUAL: Section[] = [
   {
     title: 'Every month',
     steps: [
-      'Count your stock again and enter it with Inventory, then Count stock. It corrects theft, breakage and mistakes.',
+      'Count your stock again and enter it in Stock: open the product, choose Change the number, then Count fix. It corrects theft, breakage and mistakes.',
       'Update cost prices when your supplier changes prices.',
     ],
   },

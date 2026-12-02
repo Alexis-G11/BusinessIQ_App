@@ -36,6 +36,7 @@ class Purchase(Base):
     total_foreign_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String, nullable=True)
     note: Mapped[str] = mapped_column(Text, nullable=True)
+    order_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("stock_orders.id"), nullable=True)  # arrived from this order
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 

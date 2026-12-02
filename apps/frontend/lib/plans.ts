@@ -15,6 +15,7 @@ const ROUTE_FEATURES: [string, string][] = [
   ['/invoices', 'credit'],
   ['/payments', 'credit'],
   ['/alerts', 'stock_alerts'],
+  ['/stock/order', 'purchases'],
   ['/health', 'business_health'],
   ['/analytics', 'analytics'],
   ['/ai-assistant', 'ai_assistant'],

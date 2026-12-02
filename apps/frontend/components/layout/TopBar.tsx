@@ -6,7 +6,8 @@ import { useBusiness } from '@/context/BusinessContext';
 import { colors, spacing, fontSizes, fontWeights, radius } from '@/theme';
 import { formatCurrency } from '@/lib/format';
 import { getPublicConfig } from '@/lib/backend';
-import { useStockAlerts } from '@/hooks/useLiveDashboard';
+import { onDataChanged } from '@/lib/events';
+import { stockApi, type StockNotification } from '@/lib/stock';
 import { ChevronDown, Plus, Bell, HelpCircle, Menu, Building2, Check, LogOut, User } from 'lucide-react-native';
 
 interface TopBarProps {
@@ -24,9 +25,27 @@ export function TopBar({ onMobileMenu }: TopBarProps) {
   const { width } = useWindowDimensions();
   const wide = width >= 960;
   const narrow = width < 640;
-  const { data: alerts } = useStockAlerts(5);
-  // low_stock_count already includes products that are out of stock.
-  const alertCount = (alerts?.low_stock_count ?? 0) + (alerts?.stockout_risk_count ?? 0);
+  const [bellOpen, setBellOpen] = useState(false);
+  const [notes, setNotes] = useState<{ count: number; items: StockNotification[] }>({ count: 0, items: [] });
+  const alertCount = notes.count;
+
+  // The bell: goods due or late today, and what is out or running low. Live with every change.
+  useEffect(() => {
+    if (!currentBusiness) return;
+    const id = currentBusiness.id;
+    let alive = true;
+    const load = () => stockApi.notifications(id, true).then((n) => { if (alive) setNotes(n); }).catch(() => undefined);
+    void load();
+    const off = onDataChanged(() => { void load(); });
+    const t = setInterval(load, 60000);
+    return () => { alive = false; off(); clearInterval(t); };
+  }, [currentBusiness]);
+
+  const openNote = (n: StockNotification) => {
+    setBellOpen(false);
+    if (n.kind === 'due_today' || n.kind === 'overdue') router.navigate(`/(app)/stock?tab=buy&item=${n.item_id}` as never);
+    else router.navigate('/(app)/stock?tab=low' as never);
+  };
 
   useEffect(() => {
     getPublicConfig().then((c) => setBillingEnabled(c.billing_enabled)).catch(() => undefined);
@@ -81,7 +100,7 @@ export function TopBar({ onMobileMenu }: TopBarProps) {
         )}
         <TouchableOpacity
           style={styles.iconBtn}
-          onPress={() => router.push('/(app)/alerts' as any)}
+          onPress={() => setBellOpen(true)}
           accessibilityRole="button"
           accessibilityLabel={alertCount ? `${alertCount} stock alerts` : 'Stock alerts'}
         >
@@ -146,6 +165,33 @@ export function TopBar({ onMobileMenu }: TopBarProps) {
         </Pressable>
       </Modal>
 
+      {/* Notifications */}
+      {bellOpen && (
+        <Modal visible transparent animationType="fade" onRequestClose={() => setBellOpen(false)}>
+          <Pressable style={styles.modalOverlay} onPress={() => setBellOpen(false)}>
+            <View style={[styles.userMenu, styles.bellMenu]}>
+              <View style={styles.userMenuHeader}>
+                <Text style={styles.userMenuName}>Stock alerts</Text>
+              </View>
+              {!notes.items.length ? (
+                <Text style={styles.bellEmpty}>Nothing needs you right now.</Text>
+              ) : notes.items.map((n, i) => (
+                <TouchableOpacity key={`${n.kind}-${n.item_id ?? i}`} onPress={() => openNote(n)} style={styles.bellItem}>
+                  <View style={[styles.bellDot, { backgroundColor: n.kind === 'due_today' ? '#F97316' : n.kind === 'low' ? '#EAB308' : '#DC2626' }]} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.bellTitle}>{n.title}</Text>
+                    <Text style={styles.userMenuEmail}>{n.detail}</Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+              <TouchableOpacity onPress={() => { setBellOpen(false); router.navigate('/(app)/stock' as never); }} style={styles.userMenuItem}>
+                <Text style={[styles.userMenuItemText, { color: colors.primary }]}>Open Stock</Text>
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Modal>
+      )}
+
       {/* User Menu Dropdown */}
       {userMenuOpen && (
         <Modal visible transparent animationType="fade" onRequestClose={() => setUserMenuOpen(false)}>
@@ -186,6 +232,11 @@ export function TopBar({ onMobileMenu }: TopBarProps) {
 
 const styles = StyleSheet.create({
   alertBadge: { position: 'absolute', top: 2, right: 0, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: colors.danger, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderWidth: 2, borderColor: colors.surface } as any,
+  bellMenu: { width: 340, maxWidth: '92%', right: 60 } as any,
+  bellEmpty: { padding: spacing.lg, color: colors.textSecondary, fontSize: fontSizes.sm } as any,
+  bellItem: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', paddingHorizontal: spacing.lg, paddingVertical: 10, borderBottomWidth: 1, borderColor: colors.border } as any,
+  bellDot: { width: 9, height: 9, borderRadius: 5, marginTop: 6 } as any,
+  bellTitle: { fontSize: fontSizes.sm, fontWeight: fontWeights.semibold, color: colors.text } as any,
   alertBadgeText: { color: colors.textInverse, fontSize: 10, fontWeight: fontWeights.bold } as any,
   container: {
     flexDirection: 'row',

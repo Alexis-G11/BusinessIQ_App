@@ -62,6 +62,19 @@ class Settings(BaseSettings):
 
     # --- WhatsApp bookkeeping (Meta WhatsApp Cloud API) ---
     # Off until all four are set; the app shows "Coming soon" meanwhile.
+    # Stock alert emails. Render's free plan blocks normal email ports, so mail goes over the web (HTTPS):
+    # Brevo (free 300 a day, sender = any email you verify there) or Resend (needs your own domain).
+    email_provider: str = "brevo"                 # brevo | resend
+    email_api_key: str | None = None
+    email_from: str | None = None                 # e.g. alerts@yourdomain.com, or the Gmail you verified in Brevo
+    email_from_name: str = "BusinessIQ"
+    cron_secret: str | None = None                # the daily alert run must send this (X-Cron-Secret)
+    app_url: str = "https://businessiqapp-frontend.vercel.app"
+
+    @property
+    def email_enabled(self) -> bool:
+        return bool(self.email_api_key and self.email_from)
+
     whatsapp_token: str | None = None            # permanent access token (System User)
     whatsapp_phone_number_id: str | None = None  # the BusinessIQ number's ID in Meta
     whatsapp_verify_token: str | None = None     # any secret phrase, also typed into Meta's webhook form

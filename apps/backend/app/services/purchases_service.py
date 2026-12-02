@@ -76,6 +76,7 @@ async def create_purchase(
     note: str | None,
     idempotency_key: str,
     currency: str | None = None,
+    order_id: uuid.UUID | None = None,
 ) -> tuple[Purchase, bool]:
     existing = await _purchase_by_key(db, organization_id, idempotency_key)
     if existing is not None:
@@ -188,6 +189,7 @@ async def create_purchase(
         currency=bill_currency,
         exchange_rate=bill_rate,
         total_foreign_cents=foreign_total,
+        order_id=order_id,
     )
     db.add(purchase)
     await db.flush()

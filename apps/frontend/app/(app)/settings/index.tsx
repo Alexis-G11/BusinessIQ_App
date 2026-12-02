@@ -53,7 +53,7 @@ export default function SettingsScreen() {
       items: [
         { icon: User, label: 'Profile', action: () => setEditingProfile(true) },
         { icon: Shield, label: 'Security and sign-in', action: () => router.push('/(app)/settings/security' as any) },
-        { icon: Bell, label: 'Stock alerts', action: () => router.push('/(app)/alerts' as any) },
+        { icon: Bell, label: 'Stock alerts', action: () => router.push('/(app)/stock?tab=low' as any) },
       ],
     },
     {

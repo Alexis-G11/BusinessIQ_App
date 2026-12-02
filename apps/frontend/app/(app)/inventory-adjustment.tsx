@@ -51,7 +51,7 @@ export default function InventoryAdjustmentScreen() {
     setError(null);
     try {
       await inventoryApi.adjust(currentBusiness.id, request, submittedRequest.current.key);
-      router.replace('/(app)/inventory');
+      router.replace('/(app)/stock?tab=all' as never);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to save the stock count.');
       setSaving(false);
