@@ -101,10 +101,10 @@ export default function NewProductScreen() {
         <Input label="Product name *" value={form.name} onChangeText={(v) => update('name', v)} placeholder="e.g. Coffee Mug" />
         <View style={styles.row}>
           <View style={styles.halfInput}>
-            <Input label="SKU" value={form.sku} onChangeText={(v) => update('sku', v)} placeholder="SKU-001" />
+            <Input label="SKU (optional)" value={form.sku} onChangeText={(v) => update('sku', v)} placeholder="Made for you if empty" />
           </View>
           <View style={styles.halfInput}>
-            <Input label="Barcode" value={form.barcode} onChangeText={(v) => update('barcode', v)} placeholder="1234567890" keyboardType="numeric" />
+            <Input label="Barcode (optional)" value={form.barcode} onChangeText={(v) => update('barcode', v)} placeholder="1234567890" keyboardType="numeric" hint="Have a barcode scanner? Click here and scan the product." />
           </View>
         </View>
         <Input label="Description" value={form.description} onChangeText={(v) => update('description', v)} placeholder="Product description" multiline numberOfLines={3} />

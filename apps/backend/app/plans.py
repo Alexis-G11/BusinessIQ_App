@@ -30,6 +30,7 @@ FEATURES: dict[str, str] = {
     "full_reports": "Balance sheet and cash flow reports",
     "multi_currency": "Extra currencies (USD, LRD and more)",
     "analytics": "Analytics: trends, busy days, margins",
+    "ai_products": "Add products by telling the AI (write or say your list)",
     "ai_assistant": "AI Assistant",
     "activity_log": "Team activity log",
     "voice_bookkeeping": "WhatsApp bookkeeping: record sales and expenses by text or voice note (coming soon)",
@@ -50,7 +51,7 @@ class Plan:
 
 _STARTER = {"sales", "products", "expenses", "dashboard", "income_statement", "setup_check"}
 _GROWTH = _STARTER | {"sales_import", "purchases", "credit", "receivables", "stock_alerts", "business_health",
-                      "full_reports", "multi_currency"}
+                      "full_reports", "multi_currency", "ai_products"}
 _PRO = _GROWTH | {"analytics", "ai_assistant", "activity_log", "voice_bookkeeping"}
 
 PLANS: dict[str, Plan] = {
@@ -67,6 +68,7 @@ TOP_PLAN = "pro"
 # API paths locked to a feature (longest prefix wins). Methods: None = all methods.
 PATH_FEATURES: list[tuple[str, set[str] | None, str]] = [
     ("/api/v1/sales/import", None, "sales_import"),
+    ("/api/v1/products/ai", None, "ai_products"),
     ("/api/v1/purchases", None, "purchases"),
     ("/api/v1/suppliers", None, "purchases"),
     ("/api/v1/payables", None, "receivables"),

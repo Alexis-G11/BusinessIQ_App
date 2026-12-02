@@ -18,6 +18,7 @@ const ROUTE_FEATURES: [string, string][] = [
   ['/health', 'business_health'],
   ['/analytics', 'analytics'],
   ['/ai-assistant', 'ai_assistant'],
+  ['/products/ai', 'ai_products'],
   ['/settings/activity', 'activity_log'],
 ];
 

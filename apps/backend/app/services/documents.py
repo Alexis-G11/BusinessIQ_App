@@ -53,3 +53,29 @@ def invoice_status(total_cents: int, paid_cents: int, due: date | None, today: d
     if due is not None and due < today:
         return "overdue"
     return "partial" if paid_cents > 0 else "unpaid"
+
+
+async def generate_sku(db: AsyncSession, organization_id: uuid.UUID, name: str) -> str:
+    """A short unique product code from the name: "White Rice" -> WHI-00042."""
+    import re
+
+    letters = re.sub(r"[^A-Za-z0-9]", "", name or "").upper()[:3] or "PRD"
+    letters = letters.ljust(3, "X")
+    for _ in range(20):
+        n = await db.scalar(
+            text(
+                "INSERT INTO document_counters (organization_id, kind, year, last_number) "
+                "VALUES (:org, 'SKU', 0, 1) "
+                "ON CONFLICT (organization_id, kind, year) "
+                "DO UPDATE SET last_number = document_counters.last_number + 1 "
+                "RETURNING last_number"
+            ),
+            {"org": organization_id},
+        )
+        sku = f"{letters}-{int(n):05d}"
+        clash = await db.scalar(text(
+            "SELECT 1 FROM products WHERE organization_id = :org AND lower(sku) = lower(:sku) LIMIT 1"),
+            {"org": organization_id, "sku": sku})
+        if not clash:
+            return sku
+    raise RuntimeError("could not make a unique SKU")

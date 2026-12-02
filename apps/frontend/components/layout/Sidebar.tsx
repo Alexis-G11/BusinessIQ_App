@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-nati
 import { useRouter, usePathname } from 'expo-router';
 import { Logo } from '@/components/brand/Logo';
 import { navSections as baseSections } from '@/lib/navigation';
-import { backendFeedbackApi } from '@/lib/backend';
+import { backendFeedbackApi, whatsappLive } from '@/lib/backend';
 import { featureForPath, usePlan } from '@/lib/plans';
 import { useBusiness } from '@/context/BusinessContext';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
@@ -39,6 +39,13 @@ export function Sidebar({ collapsed, onToggle, onNavigate }: SidebarProps) {
   const [owner, setOwner] = useState(false);
   const { currentBusiness } = useBusiness();
   const plan = usePlan(currentBusiness?.id);
+  const [waOn, setWaOn] = useState(true);
+  useEffect(() => {
+    if (!currentBusiness) return;
+    let alive = true;
+    void whatsappLive(currentBusiness.id).then((v) => { if (alive) setWaOn(v); });
+    return () => { alive = false; };
+  }, [currentBusiness]);
   useEffect(() => {
     let alive = true;
     void isPlatformOwner().then((v) => { if (alive) setOwner(v); });
@@ -98,6 +105,9 @@ export function Sidebar({ collapsed, onToggle, onNavigate }: SidebarProps) {
                     {renderIcon(item.icon, 20, active ? colors.blue : colors.textSecondary)}
                   </View>
                   {!collapsed && <Text style={[styles.navLabel, active && styles.navLabelActive, { flex: 1 }]}>{item.label}</Text>}
+                  {!collapsed && item.href.endsWith('/whatsapp') && !waOn && (
+                    <View style={styles.soon}><Text style={styles.soonText}>Soon</Text></View>
+                  )}
                   {!collapsed && !plan.has(featureForPath(item.href)) && renderIcon('Lock', 14, colors.textSecondary)}
                 </TouchableOpacity>
               );
@@ -110,6 +120,8 @@ export function Sidebar({ collapsed, onToggle, onNavigate }: SidebarProps) {
 }
 
 const styles = StyleSheet.create({
+  soon: { backgroundColor: colors.warningBg, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2 },
+  soonText: { fontSize: 10, fontWeight: fontWeights.semibold, color: colors.warning },
   container: {
     width: 256,
     backgroundColor: colors.surface,

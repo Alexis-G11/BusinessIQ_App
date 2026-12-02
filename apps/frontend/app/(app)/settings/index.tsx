@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/context/AuthContext';
 import { useBusiness } from '@/context/BusinessContext';
+import { whatsappLive } from '@/lib/backend';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -14,6 +15,13 @@ export default function SettingsScreen() {
   const router = useRouter();
   const { profile, signOut, updateProfile } = useAuth();
   const { currentBusiness } = useBusiness();
+  const [waOn, setWaOn] = useState(false);
+  useEffect(() => {
+    if (!currentBusiness) return;
+    let alive = true;
+    void whatsappLive(currentBusiness.id).then((v) => { if (alive) setWaOn(v); });
+    return () => { alive = false; };
+  }, [currentBusiness]);
   const [editingProfile, setEditingProfile] = useState(false);
   const [fullName, setFullName] = useState(profile?.full_name ?? '');
   const [saving, setSaving] = useState(false);
@@ -56,7 +64,7 @@ export default function SettingsScreen() {
         { icon: Activity, label: 'Business activity', action: () => router.push('/(app)/settings/activity' as any) },
         { icon: Globe, label: 'Currencies and exchange rates', badge: currentBusiness?.currency?.toUpperCase() ?? 'USD', action: () => router.push('/(app)/settings/currencies' as any) },
         { icon: CreditCard, label: 'Plan and billing', action: () => router.push('/(app)/billing' as any) },
-        { icon: MessageCircle, label: 'WhatsApp bookkeeping', badge: 'Coming Soon', action: () => router.push('/(app)/settings/whatsapp' as any) },
+        { icon: MessageCircle, label: 'WhatsApp bookkeeping', badge: waOn ? undefined : 'Coming Soon', action: () => router.push('/(app)/settings/whatsapp' as any) },
       ],
     },
     {
