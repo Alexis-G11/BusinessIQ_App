@@ -110,6 +110,14 @@ TOOLS: list[dict] = [
         },
     },
     {
+        "name": "get_business_health",
+        "description": ("The business health check: profit, cash, sales, money owed and stock, each with its status, "
+                        "the evidence (figures and comparisons with the previous 30 days), the rule used, and suggested "
+                        "actions. Use it for questions like 'why is my profit falling', 'can I pay my bills', "
+                        "'how is my business doing'. Optional as_of date (YYYY-MM-DD) for a past day."),
+        "input_schema": {"type": "object", "properties": {"as_of": {"type": "string"}}},
+    },
+    {
         "name": "get_stock_alerts",
         "description": "Products out of stock, below reorder level, or likely to run out within 7 days, with suggested reorder quantities.",
         "input_schema": {"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 30}}},
@@ -235,6 +243,22 @@ async def run_tool(name: str, args: dict, ctx: OrgContext, db: AsyncSession) -> 
                 for b, n, total, unpaid in rows
             ],
         }
+
+    if name == "get_business_health":
+        from app.models.organization import Organization
+        from app.services import health as H
+
+        today = await business_today(db, ctx.organization_id)
+        try:
+            day = date.fromisoformat(str(args.get("as_of"))) if args.get("as_of") else today
+        except ValueError:
+            day = today
+        org = await db.get(Organization, ctx.organization_id)
+        report = await H.assess(db, org, min(day, today), today)
+        return {"as_of": report["as_of"], "provisional": report["provisional"], "overall": report["overall"],
+                "areas": [{k: d[k] for k in ("title", "label", "headline", "why", "facts", "rule", "actions")}
+                          for d in report["dimensions"]],
+                "targets": report["targets"], "benchmarks": report["benchmarks"]}
 
     if name == "get_stock_alerts":
         limit = max(1, min(100, int(args.get("limit") or 30)))

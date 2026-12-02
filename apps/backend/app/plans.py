@@ -83,6 +83,7 @@ PATH_FEATURES: list[tuple[str, set[str] | None, str]] = [
     ("/api/v1/stock/pending", None, "purchases"),
     ("/api/v1/stock/receive", None, "purchases"),
     ("/api/v1/analytics/live", None, "analytics"),
+    ("/api/v1/health", None, "business_health"),
     ("/api/v1/reports/balance-sheet", None, "full_reports"),
     ("/api/v1/reports/cash-flow", None, "full_reports"),
     ("/api/v1/reports/trial-balance", None, "full_reports"),

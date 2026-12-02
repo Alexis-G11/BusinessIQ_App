@@ -1,140 +1,285 @@
-import React from 'react';
-import { View, Text, StyleSheet, ScrollView } from 'react-native';
+/**
+ * Business Health: five areas judged from the real records, each with the evidence, the rule
+ * used ("How we judge this") and what to do. The overall view is the most serious area, never an
+ * average, so one serious problem can't hide behind good results elsewhere.
+ */
+import React, { useCallback, useEffect, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { ChevronDown, ChevronUp, Sparkles, Target } from 'lucide-react-native';
 import { useBusiness } from '@/context/BusinessContext';
-import { useDashboardStats } from '@/hooks/useBusinessData';
+import { useLayout } from '@/hooks/useLayout';
+import { usePlan } from '@/lib/plans';
+import { onDataChanged } from '@/lib/events';
 import { Card } from '@/components/ui/Card';
-import { Badge } from '@/components/ui/Badge';
-import { LoadingState, EmptyState } from '@/components/ui/States';
-import { formatCompactCurrency } from '@/lib/format';
-import { colors, spacing, fontSizes, fontWeights } from '@/theme';
-import { Activity, TrendingUp, AlertTriangle, CheckCircle } from 'lucide-react-native';
+import { Button } from '@/components/ui/Button';
+import { ErrorState, LoadingState } from '@/components/ui/States';
+import { healthApi, tone, type HealthArea, type HealthDay, type HealthReport } from '@/lib/health';
+import { colors, fontSizes, fontWeights, spacing } from '@/theme';
+
+const LINKS: Record<HealthArea['key'], { label: string; href: string }> = {
+  profitability: { label: 'Open the income statement', href: '/(app)/reports?report=income' },
+  cash: { label: 'See what you owe (Payables)', href: '/(app)/payables' },
+  sales: { label: 'Open Analytics', href: '/(app)/analytics' },
+  debts: { label: 'See who owes you (Receivables)', href: '/(app)/receivables' },
+  inventory: { label: 'Open Stock alerts', href: '/(app)/stock?tab=low' },
+};
+const PAST: [string, number][] = [['Today', 0], ['Yesterday', 1], ['7 days ago', 7], ['30 days ago', 30]];
+
+function dayIso(back: number) {
+  const d = new Date();
+  d.setDate(d.getDate() - back);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 export default function HealthScreen() {
+  const router = useRouter();
   const { currentBusiness } = useBusiness();
-  const { stats, loading } = useDashboardStats();
+  const { isPhone } = useLayout();
+  const { has } = usePlan(currentBusiness?.id);
+  const [back, setBack] = useState(0);
+  const [report, setReport] = useState<HealthReport | null>(null);
+  const [history, setHistory] = useState<HealthDay[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const org = currentBusiness?.id;
 
-  if (loading) return <LoadingState message="Checking business health..." />;
-  if (!currentBusiness || !stats) return <EmptyState title="No data" message="Record transactions to see your business health." />;
+  const load = useCallback(async (fresh = false) => {
+    if (!org) return;
+    try {
+      const [r, h] = await Promise.all([healthApi.get(org, back ? dayIso(back) : undefined, fresh), healthApi.history(org, 30)]);
+      setReport(r); setHistory(h.days); setError(null);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not check business health.'); }
+  }, [org, back]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => onDataChanged(() => { if (!back) void load(true); }), [load, back]);
+  useEffect(() => { const t = setInterval(() => { if (!back) void load(true); }, 60000); return () => clearInterval(t); }, [load, back]);
 
-  const currency = currentBusiness.currency;
-  const currencyExponent = currentBusiness.currency_exponent ?? 2;
-  const profitMargin = stats.revenue > 0 ? (stats.profit / stats.revenue) * 100 : 0;
-  const isProfitable = stats.profit > 0;
-  const hasLowStock = stats.lowStockCount > 0;
-  const hasReceivables = stats.receivables > 0;
-  const hasPayables = stats.payables > 0;
-
-  const checks = [
-    {
-      label: 'Profitability',
-      status: isProfitable ? 'good' : 'warning',
-      message: isProfitable
-        ? `Your business is profitable with a ${profitMargin.toFixed(1)}% profit margin.`
-        : `Your expenses exceed revenue. Consider reducing costs or increasing prices.`,
-      icon: TrendingUp,
-    },
-    {
-      label: 'Cash Position',
-      status: stats.revenue - stats.expenses > 0 ? 'good' : 'warning',
-      message: `Net cash flow is ${formatCompactCurrency(stats.revenue - stats.expenses, currency, currencyExponent)}.`,
-      icon: Activity,
-    },
-    {
-      label: 'Inventory',
-      status: hasLowStock ? 'warning' : 'good',
-      message: hasLowStock
-        ? `${stats.lowStockCount} product(s) need restocking.`
-        : 'All products are above reorder thresholds.',
-      icon: AlertTriangle,
-    },
-    {
-      label: 'Receivables',
-      status: hasReceivables ? 'info' : 'good',
-      message: hasReceivables
-        ? `${formatCompactCurrency(stats.receivables, currency, currencyExponent)} outstanding from customers.`
-        : 'No outstanding receivables.',
-      icon: CheckCircle,
-    },
-    {
-      label: 'Payables',
-      status: hasPayables ? 'info' : 'good',
-      message: hasPayables
-        ? `${formatCompactCurrency(stats.payables, currency, currencyExponent)} owed to suppliers.`
-        : 'No outstanding payables.',
-      icon: CheckCircle,
-    },
-  ];
-
-  const overallScore = checks.filter((c) => c.status === 'good').length;
-  const healthPercent = (overallScore / checks.length) * 100;
+  if (error && !report) return <ErrorState message={error} onRetry={() => load(true)} />;
+  if (!report || !currentBusiness) return <LoadingState message="Checking your business..." />;
+  const o = tone(report.overall.status);
+  const ask = (q: string) => router.push(`/(app)/ai-assistant?q=${encodeURIComponent(q)}` as never);
+  const canAsk = has('ai_assistant');
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <View style={styles.header}>
-        <Text style={styles.pageTitle}>Business Health</Text>
-        <Text style={styles.pageSubtitle}>{currentBusiness.name}</Text>
+    <ScrollView style={styles.page} contentContainerStyle={[styles.content, isPhone && { padding: spacing.md }]}>
+      <View style={styles.titleRow}>
+        <View style={{ flex: 1, minWidth: 220 }}>
+          <Text style={styles.title}>Business Health</Text>
+          <Text style={styles.sub}>
+            {report.provisional
+              ? `Today so far. It updates as you record sales, expenses and payments.`
+              : `As it was at the end of ${new Date(`${report.as_of}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.`}
+          </Text>
+        </View>
+        <View style={styles.pills}>
+          {PAST.map(([label, n]) => (
+            <Pressable key={label} onPress={() => setBack(n)} style={[styles.pill, back === n && styles.pillOn]} accessibilityRole="button">
+              <Text style={[styles.pillText, back === n && { color: '#fff' }]}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
       </View>
 
-      <Card>
-        <View style={styles.scoreRow}>
-          <View style={styles.scoreCircle}>
-            <Text style={styles.scoreValue}>{healthPercent.toFixed(0)}</Text>
-            <Text style={styles.scoreUnit}>%</Text>
-          </View>
-          <View style={styles.scoreInfo}>
-            <Text style={styles.scoreTitle}>Overall Health Score</Text>
-            <Text style={styles.scoreDesc}>
-              {healthPercent >= 80 ? 'Your business is in excellent shape.' :
-               healthPercent >= 60 ? 'Your business is doing well with some areas to improve.' :
-               'Several areas need attention to improve business health.'}
-            </Text>
-          </View>
+      <View style={[styles.overall, { backgroundColor: o.bg, borderColor: o.dot }]}>
+        <View style={styles.inline}>
+          <View style={[styles.dot, { backgroundColor: o.dot }]} />
+          <Text style={[styles.overallLabel, { color: o.fg }]}>{report.overall.label}</Text>
         </View>
-      </Card>
+        <Text style={styles.overallHead}>{report.overall.headline}</Text>
+        {report.overall.why.map((w) => <Text key={w} style={styles.small}>{w}</Text>)}
+      </View>
 
-      {checks.map((check) => {
-        const Icon = check.icon;
-        const tone = check.status === 'good' ? 'success' : check.status === 'warning' ? 'warning' : 'info';
-        const color = check.status === 'good' ? colors.success : check.status === 'warning' ? colors.warning : colors.info;
-        const bg = check.status === 'good' ? colors.successBg : check.status === 'warning' ? colors.warningBg : colors.infoBg;
-        return (
-          <Card key={check.label}>
-            <View style={styles.checkRow}>
-              <View style={[styles.checkIcon, { backgroundColor: bg }]}>
-                <Icon size={20} color={color} />
-              </View>
-              <View style={styles.checkContent}>
-                <View style={styles.checkHeader}>
-                  <Text style={styles.checkLabel}>{check.label}</Text>
-                  <Badge label={check.status === 'good' ? 'Good' : check.status === 'warning' ? 'Attention' : 'Info'} tone={tone as any} />
-                </View>
-                <Text style={styles.checkMsg}>{check.message}</Text>
-              </View>
-            </View>
-          </Card>
-        );
-      })}
+      {history.length > 1 ? <HistoryStrip days={history} /> : null}
+
+      <View style={styles.grid}>
+        {report.dimensions.map((d) => (
+          <AreaCard key={d.key} area={d} link={LINKS[d.key]} onLink={(h) => router.push(h as never)}
+            onAsk={canAsk ? () => ask(d.ask) : undefined} />
+        ))}
+      </View>
+
+      <Targets org={currentBusiness.id} report={report} onSaved={() => load(true)} />
+      <Text style={styles.note}>{report.benchmarks}</Text>
     </ScrollView>
   );
 }
 
+function AreaCard({ area, link, onLink, onAsk }: {
+  area: HealthArea; link: { label: string; href: string }; onLink: (h: string) => void; onAsk?: () => void;
+}) {
+  const [rule, setRule] = useState(false);
+  const t = tone(area.status);
+  return (
+    <Card padding="lg" style={[styles.card, { borderTopColor: t.dot }]}>
+      <View style={styles.cardHead}>
+        <Text style={styles.cardTitle}>{area.title}</Text>
+        <View style={[styles.badge, { backgroundColor: t.bg }]}>
+          <View style={[styles.badgeDot, { backgroundColor: t.dot }]} />
+          <Text style={[styles.badgeText, { color: t.fg }]}>{area.label}</Text>
+        </View>
+      </View>
+      <Text style={styles.headline}>{area.headline}</Text>
+
+      {area.facts.length ? (
+        <View style={styles.facts}>
+          {area.facts.map((f) => (
+            <View key={f.label} style={styles.fact}>
+              <Text style={styles.factLabel}>{f.label}</Text>
+              <Text style={styles.factValue}>{f.value}</Text>
+              {f.note ? <Text style={styles.factNote}>{f.note}</Text> : null}
+            </View>
+          ))}
+        </View>
+      ) : null}
+
+      {area.why.length ? (
+        <View style={{ gap: 4 }}>
+          <Text style={styles.section}>Why</Text>
+          {area.why.map((w) => <Text key={w} style={styles.bullet}>{`• ${w}`}</Text>)}
+        </View>
+      ) : null}
+      {area.actions.length ? (
+        <View style={{ gap: 4 }}>
+          <Text style={styles.section}>What to do</Text>
+          {area.actions.map((w) => <Text key={w} style={styles.bullet}>{`• ${w}`}</Text>)}
+        </View>
+      ) : null}
+
+      <Pressable onPress={() => setRule((v) => !v)} style={styles.inline} accessibilityRole="button">
+        {rule ? <ChevronUp size={15} color={colors.textSecondary} /> : <ChevronDown size={15} color={colors.textSecondary} />}
+        <Text style={styles.ruleToggle}>How we judge this</Text>
+      </Pressable>
+      {rule ? <Text style={styles.rule}>{area.rule}</Text> : null}
+
+      <View style={[styles.inline, { marginTop: 'auto' as never }]}>
+        <Pressable onPress={() => onLink(link.href)} accessibilityRole="link"><Text style={styles.link}>{link.label}</Text></Pressable>
+        {onAsk ? (
+          <Pressable onPress={onAsk} style={styles.askBtn} accessibilityRole="button">
+            <Sparkles size={14} color={colors.primary} />
+            <Text style={styles.askText}>Ask the assistant</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    </Card>
+  );
+}
+
+function HistoryStrip({ days }: { days: HealthDay[] }) {
+  const [hover, setHover] = useState<HealthDay | null>(null);
+  const label: Record<string, string> = { critical: 'Needs urgent attention', weak: 'Needs attention', moderate: 'Mostly fine', good: 'Healthy', insufficient: 'Not enough data' };
+  return (
+    <Card padding="md" style={{ gap: 8 }}>
+      <Text style={styles.section}>The last {days.length} days</Text>
+      <View style={styles.strip}>
+        {days.map((d) => (
+          <Pressable key={d.day} onHoverIn={() => setHover(d)} onHoverOut={() => setHover(null)} onPress={() => setHover(d)}
+            style={[styles.cell, { backgroundColor: tone(d.overall).dot, opacity: d.final ? 1 : 0.55 }]}
+            accessibilityLabel={`${d.day}: ${label[d.overall] ?? d.overall}`} />
+        ))}
+      </View>
+      <Text style={styles.small}>
+        {hover
+          ? `${new Date(`${hover.day}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}: ${label[hover.overall] ?? hover.overall}${hover.final ? '' : ' (today so far)'}`
+          : 'Each square is one day: red needs urgent attention, orange needs attention, yellow mostly fine, green healthy. The pale square is today, still changing.'}
+      </Text>
+    </Card>
+  );
+}
+
+function Targets({ org, report, onSaved }: { org: string; report: HealthReport; onSaved: () => void }) {
+  const t = report.targets;
+  const [open, setOpen] = useState(false);
+  const [net, setNet] = useState(t.net_margin == null ? '' : String(t.net_margin));
+  const [gross, setGross] = useState(t.gross_margin == null ? '' : String(t.gross_margin));
+  const [cushion, setCushion] = useState(String(t.cash_buffer_days));
+  const [terms, setTerms] = useState(String(t.supplier_terms_days));
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const num = (v: string) => (v.trim() === '' ? null : Number(v.replace(',', '.')));
+  const save = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      await healthApi.saveTargets(org, { net_margin: num(net), gross_margin: num(gross),
+        cash_buffer_days: Math.round(num(cushion) ?? 30), supplier_terms_days: Math.round(num(terms) ?? 30) });
+      setMsg({ ok: true, text: 'Saved. Business Health now uses your targets.' });
+      onSaved();
+    } catch (e) { setMsg({ ok: false, text: e instanceof Error ? e.message : 'Could not save.' }); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Card padding="lg" style={{ gap: spacing.sm }}>
+      <Pressable onPress={() => setOpen((v) => !v)} style={styles.inline} accessibilityRole="button">
+        <Target size={18} color={colors.primary} />
+        <Text style={[styles.cardTitle, { flex: 1 }]}>Your targets</Text>
+        {open ? <ChevronUp size={16} color={colors.textSecondary} /> : <ChevronDown size={16} color={colors.textSecondary} />}
+      </Pressable>
+      <Text style={styles.small}>
+        {t.net_margin == null ? 'No profit target set: profit is compared with your own past.' : `Profit target: keep ${t.net_margin}% of sales.`}
+        {` Cash cushion: ${t.cash_buffer_days} days. Suppliers are usually paid after ${t.supplier_terms_days} days.`}
+      </Text>
+      {open ? (
+        <View style={{ gap: spacing.md }}>
+          <Field label="Profit you want to keep, as % of sales (net profit margin)" hint="e.g. 10. Leave empty for no target." value={net} onChange={setNet} />
+          <Field label="What you want left after the cost of goods, as % of sales (gross margin)" hint="Optional" value={gross} onChange={setGross} />
+          <Field label="Cash cushion: how many days of normal spending to keep in cash" hint="30 is common" value={cushion} onChange={setCushion} />
+          <Field label="Usual days to pay a supplier bill" hint="Used as the due date when a bill has none" value={terms} onChange={setTerms} />
+          {msg ? <Text style={[styles.small, { color: msg.ok ? colors.success : colors.danger }]}>{msg.text}</Text> : null}
+          <Button label="Save targets" onPress={save} loading={busy} />
+        </View>
+      ) : null}
+    </Card>
+  );
+}
+
+function Field({ label, hint, value, onChange }: { label: string; hint: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <View style={{ gap: 4 }}>
+      <Text style={styles.fieldLabel}>{label}</Text>
+      <TextInput value={value} onChangeText={onChange} keyboardType="decimal-pad" style={styles.input} accessibilityLabel={label} />
+      <Text style={styles.factNote}>{hint}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background } as any,
-  content: { padding: spacing.xl, gap: spacing.lg } as any,
-  header: { marginBottom: spacing.sm } as any,
-  pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
-  pageSubtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 } as any,
-  scoreRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xl } as any,
-  scoreCircle: { width: 80, height: 80, borderRadius: 40, borderWidth: 4, borderColor: colors.blue, alignItems: 'center', justifyContent: 'center', flexDirection: 'row' } as any,
-  scoreValue: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.blue } as any,
-  scoreUnit: { fontSize: fontSizes.md, color: colors.blue, marginTop: 6 } as any,
-  scoreInfo: { flex: 1 } as any,
-  scoreTitle: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.text, marginBottom: 4 } as any,
-  scoreDesc: { fontSize: fontSizes.sm, color: colors.textSecondary, lineHeight: 22 } as any,
-  checkRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'flex-start' } as any,
-  checkIcon: { width: 40, height: 40, borderRadius: 8, alignItems: 'center', justifyContent: 'center' } as any,
-  checkContent: { flex: 1 } as any,
-  checkHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 } as any,
-  checkLabel: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.text } as any,
-  checkMsg: { fontSize: fontSizes.sm, color: colors.textSecondary, lineHeight: 22 } as any,
+  page: { flex: 1, backgroundColor: colors.background },
+  content: { padding: spacing.xl, gap: spacing.md, maxWidth: 1180, width: '100%', alignSelf: 'center', paddingBottom: 60 } as object,
+  titleRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, alignItems: 'flex-end' },
+  title: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text },
+  sub: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 2 },
+  pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  pill: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  pillOn: { backgroundColor: colors.text, borderColor: colors.text },
+  pillText: { fontSize: 13, color: colors.text, fontWeight: fontWeights.medium },
+  overall: { borderRadius: 14, borderLeftWidth: 6, padding: spacing.lg, gap: 6 },
+  inline: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  dot: { width: 12, height: 12, borderRadius: 6 },
+  overallLabel: { fontSize: 15, fontWeight: fontWeights.bold, textTransform: 'uppercase', letterSpacing: 0.3 } as object,
+  overallHead: { fontSize: 19, fontWeight: fontWeights.semibold, color: colors.text, lineHeight: 26 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
+  card: { flexGrow: 1, flexBasis: 340, gap: spacing.sm, borderTopWidth: 4 } as object,
+  cardHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  cardTitle: { fontSize: fontSizes.lg, fontWeight: fontWeights.semibold, color: colors.text },
+  badge: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+  badgeDot: { width: 8, height: 8, borderRadius: 4 },
+  badgeText: { fontSize: 13, fontWeight: fontWeights.semibold },
+  headline: { fontSize: 16, color: colors.text, fontWeight: fontWeights.medium, lineHeight: 23 },
+  facts: { flexDirection: 'row', flexWrap: 'wrap', gap: 1, backgroundColor: colors.border, borderRadius: 10, overflow: 'hidden' },
+  fact: { flexGrow: 1, flexBasis: 140, backgroundColor: colors.surfaceAlt, padding: 10, gap: 2 },
+  factLabel: { fontSize: 12, color: colors.textSecondary },
+  factValue: { fontSize: 15, fontWeight: fontWeights.semibold, color: colors.text },
+  factNote: { fontSize: 12, color: colors.textSecondary },
+  section: { fontSize: 13, fontWeight: fontWeights.semibold, color: colors.text, marginTop: 4 },
+  bullet: { fontSize: 14, color: colors.text, lineHeight: 20 },
+  ruleToggle: { fontSize: 13, color: colors.textSecondary, textDecorationLine: 'underline' },
+  rule: { fontSize: 13, color: colors.textSecondary, lineHeight: 19, backgroundColor: colors.surfaceAlt, borderRadius: 8, padding: 10 },
+  link: { fontSize: 14, color: colors.primary, fontWeight: fontWeights.semibold, textDecorationLine: 'underline' },
+  askBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: colors.border },
+  askText: { fontSize: 13, color: colors.primary, fontWeight: fontWeights.semibold },
+  small: { fontSize: 13, color: colors.textSecondary, lineHeight: 19 },
+  note: { fontSize: 12.5, color: colors.textSecondary, lineHeight: 18 },
+  strip: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
+  cell: { width: 22, height: 22, borderRadius: 5 },
+  fieldLabel: { fontSize: 14, color: colors.text, fontWeight: fontWeights.medium },
+  input: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 9, fontSize: 15, color: colors.text, backgroundColor: colors.surface, maxWidth: 200, outlineStyle: 'none' } as object,
 });

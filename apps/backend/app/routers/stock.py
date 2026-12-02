@@ -308,4 +308,16 @@ async def run_alerts(
 
     if not settings.cron_secret or not x_cron_secret or not hmac.compare_digest(settings.cron_secret, x_cron_secret):
         raise HTTPException(403, "Not allowed")
-    return await stock_notify.run_daily(db)
+    result = await stock_notify.run_daily(db)
+    # Also finalise yesterday's Business Health for businesses that have a provisional one.
+    from app.models.health import HealthSnapshot
+    from app.services import health as H
+
+    org_ids = (await db.execute(select(HealthSnapshot.organization_id).where(HealthSnapshot.final.is_(False))
+                                .distinct())).scalars().all()
+    finalised = 0
+    for oid in org_ids:
+        org = await db.get(Organization, oid)
+        if org is not None:
+            finalised += await H.finalize_past(db, org, stock_notify.org_today(org))
+    return {**result, "health_days_finalised": finalised}

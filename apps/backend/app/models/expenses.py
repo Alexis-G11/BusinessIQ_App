@@ -53,5 +53,7 @@ class Expense(Base):
     description: Mapped[str] = mapped_column(Text, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     incurred_at: Mapped[date] = mapped_column(Date, nullable=False)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)   # when an unpaid bill should be paid
+    reference: Mapped[str | None] = mapped_column(String(30), nullable=True)  # EXP-2026-0001
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

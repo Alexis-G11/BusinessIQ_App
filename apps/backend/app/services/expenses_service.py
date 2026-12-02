@@ -1,5 +1,5 @@
 import uuid
-from datetime import date, datetime
+from datetime import date, timedelta, datetime
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
@@ -88,6 +88,7 @@ async def create_expense(
     idempotency_key: str,
     notes: str | None = None,
     currency: str | None = None,
+    due_date: date | None = None,
 ) -> tuple[Expense, bool]:
     existing = await db.scalar(
         select(Expense).where(
@@ -167,6 +168,15 @@ async def create_expense(
         exchange_rate=total_money.rate,
         amount_foreign_cents=total_money.foreign_cents,
     )
+    # Every expense gets a number (EXP-2026-0001); an unpaid one gets a due date (the usual supplier terms by default).
+    from app.services.documents import next_number
+    from app.services.health import targets_for
+
+    expense.reference = await next_number(db, organization_id, "EXP", incurred_at)
+    if amount_paid_cents < amount_cents:
+        if due_date is not None and due_date < incurred_at:
+            raise HTTPException(status_code=422, detail="The due date can't be before the expense date")
+        expense.due_date = due_date or incurred_at + timedelta(days=int((await targets_for(db, organization_id)).supplier_terms_days))
     db.add(expense)
     await db.flush()
 

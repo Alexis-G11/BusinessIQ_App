@@ -77,6 +77,7 @@ async def create_purchase(
     idempotency_key: str,
     currency: str | None = None,
     order_id: uuid.UUID | None = None,
+    due_date: date | None = None,
 ) -> tuple[Purchase, bool]:
     existing = await _purchase_by_key(db, organization_id, idempotency_key)
     if existing is not None:
@@ -191,6 +192,14 @@ async def create_purchase(
         total_foreign_cents=foreign_total,
         order_id=order_id,
     )
+    if amount_paid_cents < total_cents:
+        # Bought on credit: when it should be paid (the usual supplier terms unless a date is given).
+        from datetime import timedelta
+        from app.services.health import targets_for
+
+        if due_date is not None and due_date < purchase_day:
+            raise HTTPException(status_code=422, detail="The due date can't be before the purchase date")
+        purchase.due_date = due_date or purchase_day + timedelta(days=int((await targets_for(db, organization_id)).supplier_terms_days))
     db.add(purchase)
     await db.flush()
 

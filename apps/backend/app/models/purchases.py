@@ -28,6 +28,7 @@ class Purchase(Base):
     supplier_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("suppliers.id"), nullable=True)
     reference: Mapped[str] = mapped_column(String, nullable=False)
     purchase_date: Mapped[date] = mapped_column(Date, default=date.today)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)  # when a bill on credit should be paid
     status: Mapped[str] = mapped_column(String, default="received")  # ordered|received|cancelled
     total_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
     amount_paid_cents: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)

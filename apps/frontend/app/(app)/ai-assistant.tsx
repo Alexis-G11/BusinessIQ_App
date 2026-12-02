@@ -3,6 +3,7 @@ import {
   KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
 import { Send, Sparkles, User, Database } from 'lucide-react-native';
+import { useLocalSearchParams } from 'expo-router';
 import { useBusiness } from '@/context/BusinessContext';
 import { backendAssistantApi } from '@/lib/backend';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme';
@@ -62,6 +63,9 @@ export default function AIAssistantScreen() {
   const [status, setStatus] = useState<{ enabled: boolean; daily_limit: number } | null>(null);
   const [remaining, setRemaining] = useState<number | null>(null);
   const scrollRef = useRef<ScrollView>(null);
+  // Opened from Business Health or a report with a question: ask it straight away, once.
+  const { q } = useLocalSearchParams<{ q?: string }>();
+  const asked = useRef<string | null>(null);
 
   useEffect(() => {
     if (!currentBusiness) return;
@@ -71,6 +75,14 @@ export default function AIAssistantScreen() {
   useEffect(() => {
     setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 50);
   }, [messages, loading]);
+
+  useEffect(() => {
+    if (q && status?.enabled && asked.current !== q && currentBusiness) {
+      asked.current = q;
+      void send(q);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, status, currentBusiness]);
 
   const send = async (text: string) => {
     const question = text.trim();
