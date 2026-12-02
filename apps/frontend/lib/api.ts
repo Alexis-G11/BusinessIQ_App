@@ -926,10 +926,12 @@ export const saleApi = {
       items: { product_id: string; quantity: number }[];
       payments: { method: 'cash' | 'bank' | 'card' | 'mobile_money' | 'other'; amount_cents: number; currency?: string | null }[];
       currency?: string | null;
+      due_date?: string | null;
     },
     notes: string | null = null,
     idempotencyKey = createIdempotencyKey(),
-  ): Promise<{ reference: string | null; total_cents: number; tax_cents: number }> {
+  ): Promise<{ id: string; reference: string | null; total_cents: number; tax_cents: number;
+    invoice_number: string | null; receipt_number: string | null; due_date: string | null }> {
     return backendRequest('/sales', {
       method: 'POST',
       organizationId: businessId,
@@ -1073,6 +1075,7 @@ export const paymentApi = {
     notes: string | null;
     currency?: string | null;
     currency_exponent?: number;
+    sale_id?: string | null;
   }): Promise<Payment> {
     // Customer payments settle what they owe (oldest sales first); supplier
     // payments settle what you owe. Both are posted to the books by the API.
@@ -1083,7 +1086,7 @@ export const paymentApi = {
     const note = [data.reference, data.notes].filter(Boolean).join(' · ') || null;
     const path = data.contact_type === 'customer' ? '/payments/customer' : '/payments/supplier';
     const body = data.contact_type === 'customer'
-      ? { customer_id: data.contact_id, amount_cents: amountCents, method, payment_date: data.payment_date, note, currency }
+      ? { customer_id: data.contact_id, amount_cents: amountCents, method, payment_date: data.payment_date, note, currency, sale_id: data.sale_id ?? null }
       : { supplier_id: data.contact_id, amount_cents: amountCents, method, payment_date: data.payment_date, note, currency };
     const row = await backendRequest<{ id: string; created_at?: string }>(path, {
       method: 'POST', organizationId: businessId, body, idempotencyKey: createIdempotencyKey(),

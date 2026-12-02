@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, date
-from sqlalchemy import CheckConstraint, String, DateTime, Date, Integer
+from sqlalchemy import Text, CheckConstraint, String, DateTime, Date, Integer
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from app.database import Base
@@ -46,6 +46,8 @@ class Organization(Base):
     trial_started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     trial_ends_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     business_size: Mapped[str] = mapped_column(String, nullable=True)  # micro|small|medium
+    invoice_due_days: Mapped[int] = mapped_column(Integer, nullable=False, default=14, server_default="14")
+    document_note: Mapped[str | None] = mapped_column(Text, nullable=True)  # printed on invoices: how to pay
     tax_rate_bps: Mapped[int] = mapped_column(Integer, default=0) #sales tax in basis points: 800 = 8.00%
     
     # Deleting a business: requested by the owner, carried out after a 7-day grace period.

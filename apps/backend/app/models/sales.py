@@ -27,7 +27,11 @@ class Sale(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, default=uuid.uuid4)
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
     customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("customers.id"), nullable=True)
-    reference: Mapped[str] = mapped_column(String, nullable=True)  # receipt number, e.g. S-000001
+    reference: Mapped[str] = mapped_column(String, nullable=True)  # sale number, e.g. S-000001
+    # Documents: a sale paid in full at once has a receipt; one not fully paid has an invoice and a due date.
+    invoice_number: Mapped[str | None] = mapped_column(String(30), nullable=True)  # INV-2026-0001
+    receipt_number: Mapped[str | None] = mapped_column(String(30), nullable=True)  # RCT-2026-0001
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     sale_date: Mapped[date] = mapped_column(Date, default=date.today)
     status: Mapped[str] = mapped_column(String, default="completed")  # completed|refunded|voided
     subtotal_cents: Mapped[int] = mapped_column(BigInteger, default=0)
@@ -56,6 +60,7 @@ class SaleItem(Base):
     sale_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sales.id"))
     product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("products.id"))
     product_name: Mapped[str] = mapped_column(String, default="")  # name at time of sale, for receipts
+    position: Mapped[int | None] = mapped_column(Integer, nullable=True)  # order of the line on the receipt
     quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
     unit_price_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)  # selling price at time of sale
     unit_cost_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)   # cost price at time of sale

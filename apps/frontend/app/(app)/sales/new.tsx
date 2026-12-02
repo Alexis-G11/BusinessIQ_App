@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Platform } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useBusiness } from '@/context/BusinessContext';
 import { useProducts, useContacts } from '@/hooks/useBusinessData';
@@ -49,6 +49,8 @@ export default function NewSaleScreen() {
   const [extraPays, setExtraPays] = useState<PayLine[]>([]);
   const [discount, setDiscount] = useState('');
   const [paidAmount, setPaidAmount] = useState('');
+  const [dueChoice, setDueChoice] = useState<'terms' | '7' | '14' | '30' | 'date'>('terms');
+  const [dueDate, setDueDate] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submittedRequest = useRef<{ fingerprint: string; key: string } | null>(null);
@@ -209,6 +211,9 @@ export default function NewSaleScreen() {
         items: cart.map((item) => ({ product_id: item.productId, quantity: item.quantity })),
         payments,
         currency: currency === cur.main ? null : currency,
+        due_date: !customerId || dueChoice === 'terms' ? null
+          : dueChoice === 'date' ? (dueDate.trim() || null)
+          : new Date(Date.now() + Number(dueChoice) * 86400000).toISOString().slice(0, 10),
       };
       const fingerprint = JSON.stringify(request);
       if (submittedRequest.current?.fingerprint !== fingerprint) {
@@ -216,11 +221,8 @@ export default function NewSaleScreen() {
       }
       const sale = await saleApi.create(currentBusiness.id, request, null, submittedRequest.current.key);
 
-      Alert.alert(
-        'Sale Complete',
-        `Sale ${sale.reference ?? ''} recorded successfully. Total: ${formatCurrency(totalReceipt, currency, currencyExponent)}`,
-      );
-      router.replace('/(app)/sales');
+      // Straight to its receipt (paid in full) or invoice (money still owed), ready to print or send.
+      router.replace(`/(app)/invoices/view?sale=${sale.id}&fresh=1` as never);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to complete sale.');
       setSubmitting(false);
@@ -236,7 +238,7 @@ export default function NewSaleScreen() {
         <View style={{ backgroundColor: colors.mint, borderRadius: 8, padding: spacing.md, marginBottom: spacing.md }}>
           <Text style={{ fontSize: fontSizes.sm, color: colors.text, lineHeight: 20 }}>
             <Text style={{ fontWeight: fontWeights.semibold }}>New invoice: </Text>
-            add the products, choose the customer, and enter 0 as the amount paid now (or what they paid). The sale goes into your books and the amount owed appears in Receivables and Invoices, due in 30 days.
+            add the products, choose the customer, and enter 0 as the amount paid now (or what they paid). An invoice is created automatically for what is still owed, and each payment later gets its own receipt.
           </Text>
         </View>
       )}
@@ -362,6 +364,27 @@ export default function NewSaleScreen() {
                   ))
                 )}
               </View>}
+              {creditAllowed && customerId ? (
+                <>
+                  <Text style={styles.label}>If not paid in full, the rest is due</Text>
+                  <View style={styles.customerSelect}>
+                    {([['terms', 'Usual terms'], ['7', 'In 7 days'], ['14', 'In 14 days'], ['30', 'In 30 days'], ['date', 'Pick a date']] as const).map(([k, label]) => (
+                      <TouchableOpacity key={k} onPress={() => setDueChoice(k)} style={[styles.customerChip, dueChoice === k && styles.customerChipSelected]}>
+                        <Text style={[styles.customerChipText, dueChoice === k && styles.customerChipTextSelected]}>{label}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  {dueChoice === 'date' ? (
+                    <TextInput
+                      value={dueDate}
+                      onChangeText={setDueDate}
+                      placeholder="YYYY-MM-DD"
+                      style={styles.dueInput}
+                      {...(Platform.OS === 'web' ? { type: 'date' } as object : {})}
+                    />
+                  ) : null}
+                </>
+              ) : null}
 
               <Text style={styles.label}>Payment Method</Text>
               <View style={styles.paymentRow}>
@@ -441,6 +464,7 @@ export default function NewSaleScreen() {
 }
 
 const styles = StyleSheet.create({
+  dueInput: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14, color: colors.text, backgroundColor: colors.surface, marginTop: 6, alignSelf: 'flex-start', minWidth: 170 } as any,
   container: { flex: 1, backgroundColor: colors.background } as any,
   content: { padding: spacing.xl, gap: spacing.lg } as any,
   header: { marginBottom: spacing.sm } as any,

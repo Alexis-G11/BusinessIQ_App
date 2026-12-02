@@ -33,7 +33,7 @@ export const navSections: NavSection[] = [
       { label: 'Purchases', href: '/(app)/purchases', icon: 'Truck' },
       { label: 'Suppliers', href: '/(app)/suppliers', icon: 'Building2' },
       { label: 'Customers', href: '/(app)/customers', icon: 'Users' },
-      { label: 'Invoices', href: '/(app)/invoices', icon: 'FileText' },
+      { label: 'Invoices & receipts', href: '/(app)/invoices', icon: 'FileText' },
       { label: 'Payments', href: '/(app)/payments', icon: 'CreditCard' },
     ],
   },
@@ -51,6 +51,7 @@ export const navSections: NavSection[] = [
     items: [
       { label: 'Analytics', href: '/(app)/analytics', icon: 'TrendingUp' },
       { label: 'AI Assistant', href: '/(app)/ai-assistant', icon: 'Sparkles' },
+      { label: 'WhatsApp', href: '/(app)/settings/whatsapp', icon: 'MessageCircle' },
     ],
   },
   {

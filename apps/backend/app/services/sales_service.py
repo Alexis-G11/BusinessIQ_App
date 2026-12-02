@@ -12,6 +12,7 @@ from app.models.accounting import Account
 from app.models.customer import Customer
 from app.models.inventory import InventoryTransaction
 from app.models.organization import Organization
+from app.services.documents import number_new_sale
 from app.models.payments import Payment, PaymentAllocation
 from app.models.product import Product
 from app.models.sales import Sale, SaleItem
@@ -87,6 +88,7 @@ async def create_sale(
     sale_date: date | None = None,
     idempotency_key: str | None = None,
     currency: str | None = None,
+    due_date: date | None = None,
 ) -> tuple[Sale, bool]:
     """Record a sale: the sale, its items, stock, payments and the ledger entry, in ONE transaction.
 
@@ -238,14 +240,19 @@ async def create_sale(
     )
     db.add(sale)
     await db.flush()  # gives the sale its id
+    # Its document: a receipt when paid in full now, otherwise an invoice with a due date
+    if due_date is not None and due_date < sale_day:
+        raise HTTPException(status_code=422, detail="The due date cannot be before the sale date")
+    await number_new_sale(db, sale, due_days=org.invoice_due_days if org.invoice_due_days is not None else 14, due_date=due_date)
 
     # 6. Items and stock movements, remembering price and cost as they were at this moment
     cogs_cents = 0
-    for product_id, quantity in wanted.items():
+    for position, (product_id, quantity) in enumerate(wanted.items(), start=1):
         product = products[product_id]
         unit_cost = product.cost_price_cents or 0
         db.add(
             SaleItem(
+                position=position,
                 sale_id=sale.id,
                 product_id=product_id,
                 product_name=product.name,

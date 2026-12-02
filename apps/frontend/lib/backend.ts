@@ -136,7 +136,7 @@ function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
 export async function backendRequest<T>(
   path: string,
   options: {
-    method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     signal?: AbortSignal;
     body?: unknown;
     organizationId?: string;
@@ -179,7 +179,7 @@ export async function backendRequest<T>(
 async function sendRequest<T>(
   path: string,
   options: {
-    method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     signal?: AbortSignal;
     body?: unknown;
     organizationId?: string;
@@ -1148,5 +1148,124 @@ export const whatsappApi = {
   },
   unlink(organizationId: string): Promise<void> {
     return backendRequest('/whatsapp/link', { method: 'DELETE', organizationId });
+  },
+};
+
+// Whether WhatsApp bookkeeping is switched on (one answer per business per session).
+const waLive = new Map<string, Promise<boolean>>();
+export function whatsappLive(organizationId: string): Promise<boolean> {
+  let p = waLive.get(organizationId);
+  if (!p) {
+    p = whatsappApi.status(organizationId).then((s) => s.enabled).catch(() => {
+      waLive.delete(organizationId);
+      return false;
+    });
+    waLive.set(organizationId, p);
+  }
+  return p;
+}
+
+// ---------------------------------------------------------------------------
+// Invoices and receipts
+// ---------------------------------------------------------------------------
+
+export type DocStatus = 'paid' | 'partial' | 'unpaid' | 'overdue';
+
+export interface DocumentRow {
+  kind: 'invoice' | 'receipt';
+  number: string;
+  sale_id: string | null;
+  payment_id: string | null;
+  date: string;
+  due_date: string | null;
+  customer_id: string | null;
+  customer_name: string | null;
+  customer_phone: string | null;
+  items: string;
+  total_cents: number;
+  paid_cents: number;
+  balance_cents: number;
+  status: DocStatus;
+  payment_kind: 'sale' | 'installment' | 'final' | null;
+}
+
+export interface DocumentSummary {
+  owed_cents: number;
+  open_invoices: number;
+  overdue_cents: number;
+  overdue_invoices: number;
+  due_this_week_cents: number;
+  collected_this_month_cents: number;
+  receipts_this_month: number;
+}
+
+export interface DocParty { name: string; lines: string[] }
+
+export interface DocumentDetail {
+  kind: 'invoice' | 'receipt';
+  number: string;
+  title: string;
+  status: DocStatus;
+  issue_date: string;
+  due_date: string | null;
+  business: DocParty;
+  customer: DocParty | null;
+  lines: { description: string; quantity: number | null; unit_price_cents: number | null; amount_cents: number }[];
+  subtotal_cents: number;
+  discount_cents: number;
+  tax_cents: number;
+  total_cents: number;
+  paid_cents: number;
+  balance_cents: number;
+  payments: { date: string; receipt_number: string | null; method: string; amount_cents: number; payment_id: string | null }[];
+  currency: string;
+  currency_exponent: number;
+  note: string | null;
+  sale_id: string | null;
+  payment_id: string | null;
+  sale_reference: string | null;
+  related: { kind: 'invoice' | 'receipt'; number: string; sale_id?: string; payment_id?: string; left_after_cents?: number; total_cents?: number }[];
+  customer_phone: string | null;
+  customer_id: string | null;
+}
+
+export interface DocumentQuery {
+  kind?: 'all' | 'invoice' | 'receipt';
+  status?: 'all' | 'open' | 'paid' | 'partial' | 'unpaid' | 'overdue';
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export const documentsApi = {
+  list(organizationId: string, query: DocumentQuery = {}): Promise<{ rows: DocumentRow[]; total: number }> {
+    const p = new URLSearchParams();
+    if (query.kind && query.kind !== 'all') p.set('kind', query.kind);
+    if (query.status && query.status !== 'all') p.set('status', query.status);
+    if (query.q?.trim()) p.set('q', query.q.trim());
+    p.set('limit', String(query.limit ?? 50));
+    p.set('offset', String(query.offset ?? 0));
+    return backendRequest(`/documents?${p.toString()}`, { organizationId, fresh: true });
+  },
+  summary(organizationId: string): Promise<DocumentSummary> {
+    return backendRequest('/documents/summary', { organizationId, fresh: true });
+  },
+  sale(organizationId: string, saleId: string, as: 'auto' | 'invoice' | 'receipt' = 'auto'): Promise<DocumentDetail> {
+    return backendRequest(`/documents/sale/${saleId}?as=${as}`, { organizationId, fresh: true });
+  },
+  payment(organizationId: string, paymentId: string): Promise<DocumentDetail> {
+    return backendRequest(`/documents/payment/${paymentId}`, { organizationId, fresh: true });
+  },
+  issueInvoice(organizationId: string, saleId: string): Promise<DocumentDetail> {
+    return backendRequest(`/documents/sale/${saleId}/invoice`, { method: 'POST', organizationId });
+  },
+  setDueDate(organizationId: string, saleId: string, dueDate: string): Promise<DocumentDetail> {
+    return backendRequest(`/documents/sale/${saleId}/due-date`, { method: 'PATCH', organizationId, body: { due_date: dueDate } });
+  },
+  settings(organizationId: string): Promise<{ invoice_due_days: number; document_note: string | null }> {
+    return backendRequest('/documents/settings', { organizationId, fresh: true });
+  },
+  saveSettings(organizationId: string, body: { invoice_due_days: number; document_note: string | null }) {
+    return backendRequest<{ invoice_due_days: number; document_note: string | null }>('/documents/settings', { method: 'PUT', organizationId, body });
   },
 };

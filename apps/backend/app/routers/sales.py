@@ -46,6 +46,7 @@ class SaleCreate(BaseModel):
     notes: str | None = Field(default=None, max_length=500)
     sale_date: date | None = None  # defaults to today in the business's timezone
     currency: str | None = Field(default=None, max_length=3)  # the receipt's currency; None = main
+    due_date: date | None = None  # when the rest is due, if not paid in full; default: the business's terms
 
 
 class SaleQuoteIn(BaseModel):
@@ -112,6 +113,9 @@ class SaleOut(BaseModel):
     total_foreign_cents: int | None = None
     items: list[SaleItemOut]
     payments: list[SalePaymentOut]
+    invoice_number: str | None = None   # INV-2026-0001 when not paid in full at once
+    receipt_number: str | None = None   # RCT-2026-0001 when paid in full at once
+    due_date: date | None = None
 
 
 class SaleSummary(BaseModel):
@@ -131,6 +135,9 @@ class SaleSummary(BaseModel):
 async def _sale_out(db: AsyncSession, organization_id: uuid.UUID, sale_id: uuid.UUID) -> SaleOut:
     sale, items, payments, customer_name = await load_sale(db, organization_id, sale_id)
     return SaleOut(
+        invoice_number=sale.invoice_number,
+        receipt_number=sale.receipt_number,
+        due_date=sale.due_date,
         id=sale.id,
         reference=sale.reference,
         sale_date=sale.sale_date,
@@ -255,6 +262,7 @@ async def record_sale(
         sale_date=body.sale_date,
         idempotency_key=idempotency_key,
         currency=body.currency,
+        due_date=body.due_date,
     )
     if not created:
         response.status_code = 200  # an earlier identical request: here is the original sale

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.customer import Customer
 from app.models.organization import Organization
+from app.services.documents import number_payment
 from app.models.payments import Payment, PaymentAllocation
 from app.models.sales import Sale
 from app.money import cents_to_decimal, validate_currency_precision
@@ -108,6 +109,7 @@ async def record_customer_payment(
     )
     db.add(payment)
     await db.flush()
+    await number_payment(db, payment)  # every payment received gets its own receipt
     record_movement(db, organization_id, money, method=method, direction="in", day=pay_day,
                     source_type="customer_payment", source_id=payment.id)
 

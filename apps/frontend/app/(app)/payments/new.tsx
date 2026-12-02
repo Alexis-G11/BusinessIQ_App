@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useBusiness } from '@/context/BusinessContext';
 import { useContacts } from '@/hooks/useBusinessData';
 import { Card } from '@/components/ui/Card';
@@ -17,6 +17,7 @@ import type { ContactType, PaymentMethod } from '@/types';
 
 export default function NewPaymentScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ customer?: string; sale?: string; owed?: string }>();
   const { currentBusiness } = useBusiness();
   const cur = useCurrencies();
   const [payCurrency, setPayCurrency] = useState<string | null>(null);
@@ -34,6 +35,14 @@ export default function NewPaymentScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const customers = allContacts;
+  // Opened from an invoice: that customer and what is still owed are filled in.
+  useEffect(() => {
+    if (params.customer) setContactId(params.customer);
+    if (params.owed && currentBusiness) {
+      const exp = currentBusiness.currency_exponent ?? 2;
+      setAmount((Number(params.owed) / 100).toFixed(exp));
+    }
+  }, [params.customer, params.owed, currentBusiness]);
   const { data: suppliers } = useContacts('supplier');
   const contacts = paymentType === 'customer' ? customers : suppliers;
 
@@ -46,7 +55,8 @@ export default function NewPaymentScreen() {
     setSubmitting(true);
     setError(null);
     try {
-      await paymentApi.create(currentBusiness.id, session.user.id, {
+      const saved = await paymentApi.create(currentBusiness.id, session.user.id, {
+        sale_id: paymentType === 'customer' ? (params.sale ?? null) : null,
         contact_id: contact.id,
         contact_name: contact.name,
         contact_type: paymentType as ContactType,
@@ -58,7 +68,8 @@ export default function NewPaymentScreen() {
         currency: payIn === cur.main ? null : payIn,
         currency_exponent: cur.exponentOf(payIn),
       });
-      router.replace('/(app)/payments');
+      // A customer payment gets its own receipt: show it, ready to print or send.
+      router.replace(paymentType === 'customer' ? `/(app)/invoices/view?payment=${saved.id}` as never : '/(app)/payments');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to record payment');
       setSubmitting(false);
@@ -71,7 +82,9 @@ export default function NewPaymentScreen() {
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.header}>
         <Text style={styles.pageTitle}>Record Payment</Text>
-        <Text style={styles.pageSubtitle}>Record a payment from a customer or to a supplier</Text>
+        <Text style={styles.pageSubtitle}>
+          {params.sale ? 'Record what the customer paid on this invoice. A receipt is made for it, and the invoice updates by itself.' : 'Record a payment from a customer or to a supplier. Customer payments go to their oldest unpaid invoice first.'}
+        </Text>
       </View>
 
       {error && <View style={styles.errorBox}><Text style={styles.errorText}>{error}</Text></View>}

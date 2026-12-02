@@ -25,7 +25,9 @@ class Payment(Base):
     supplier_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("suppliers.id"), nullable=True)
     method: Mapped[str] = mapped_column(String, nullable=False)  # cash|bank|card|mobile_money|other
     amount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    direction: Mapped[str] = mapped_column(String, nullable=False)  # "in" (customer paid us) | "out" (we paid supplier/expense)
+    direction: Mapped[str] = mapped_column(String, nullable=False)
+    # A customer payment made after the sale (an installment) has its own receipt, RCT-2026-0001.
+    receipt_number: Mapped[str | None] = mapped_column(String(30), nullable=True)  # "in" (customer paid us) | "out" (we paid supplier/expense)
     payment_date: Mapped[date] = mapped_column(Date, default=date.today)
     note: Mapped[str] = mapped_column(Text, nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String, nullable=True)  # unique per business, not globally
