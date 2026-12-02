@@ -7,7 +7,8 @@ from decimal import Decimal
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
@@ -22,9 +23,11 @@ from app.models.organization import Organization
 from app.money import validate_currency_precision
 from app.services.currency import Converter
 from app.permissions import OrgContext, require_permission
+from app.plans import require_feature
 from app.security import check_user_limit
 from app.services.accounting.journal_service import JournalLineInput, create_and_post_journal_entry
 from app.services.audit import record_audit_event
+from app.services.documents import generate_sku
 from app.services.product_import import (
     MAX_BATCH,
     ImportRow,
@@ -243,6 +246,8 @@ async def create_product(
         idempotency_request_hash=request_hash,
         **body.model_dump(exclude={"initial_stock"}),
     )
+    if not (product.sku or "").strip():
+        product.sku = await generate_sku(db, ctx.organization_id, product.name)  # every product gets a code
     db.add(product)
     await db.flush()  # gives the product its ID
 
@@ -316,6 +321,7 @@ async def count_products(
 
 class ImportRowIn(BaseModel):
     row_number: int = Field(ge=0)
+    product_id: uuid.UUID | None = None  # an existing product chosen in the preview (e.g. same name)
     name: str | None = None
     sku: str | None = None
     barcode: str | None = None
@@ -331,6 +337,7 @@ class ImportRowIn(BaseModel):
 
 class ImportBatchIn(BaseModel):
     mode: Literal["create_or_update", "create_only"] = "create_or_update"
+    source: Literal["file", "typed", "ai", "chat", "paste", "spreadsheet"] = "spreadsheet"  # for the activity log
     # Prices in the file are in this currency (None = main). Selling prices stay in it;
     # cost prices are converted to the main currency at today's rate.
     price_currency: str | None = Field(default=None, max_length=3)
@@ -359,6 +366,225 @@ def _row_key(batch_key: str, row: ImportRow) -> str:
 
 def _row_hash(row: ImportRow) -> str:
     return hashlib.sha256(json.dumps(row.__dict__, sort_keys=True, default=str).encode()).hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# Type a list in BusinessIQ, or upload one (Excel, Word, PDF): read it, then show a preview to fix.
+# Nothing is saved here; the owner confirms in the app, which then calls /import.
+# ---------------------------------------------------------------------------
+
+
+class PreviewRowsIn(BaseModel):
+    rows: list[dict] = Field(min_length=1, max_length=5000)
+
+
+@router.post("/import/read")
+async def read_product_file(
+    file: UploadFile = File(...),
+    ctx: OrgContext = Depends(require_permission("products.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Read the products in an uploaded file and return them for checking."""
+    from app.config import settings
+    from app.services import ai_gemini
+    from app.services.product_preview import build_preview
+    from app.services.product_reader import MAX_FILE_BYTES, ai_read, read_upload
+
+    check_user_limit("import", str(ctx.user.id))
+    data = await file.read(MAX_FILE_BYTES + 1)
+    try:
+        res = await run_in_threadpool(read_upload, file.filename or "", data)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    notes = list(res.notes)
+    unreadable = [u for u in res.unreadable if u != "__scanned_pdf__"]
+    scanned = "__scanned_pdf__" in res.unreadable
+    used_ai = False
+    if (unreadable or scanned) and settings.ai_backend == "gemini":
+        # Rules first; AI only reads what the rules could not.
+        try:
+            ai_rows, problems = await ai_read(text="\n".join(unreadable) if unreadable else None,
+                                              pdf=data if scanned else None)
+            known = {(r.get("name") or "").lower() for r in res.rows}
+            res.rows.extend(r for r in ai_rows if (r.get("name") or "").lower() not in known)
+            used_ai = bool(ai_rows)
+            unreadable = problems
+        except ai_gemini.GeminiBusy:
+            notes.append("Some lines could not be read right now. Try again in a minute, or fix them in the list below.")
+        except Exception:
+            notes.append("Some lines could not be read. Check them below or add them by hand.")
+    elif scanned:
+        unreadable = ["This PDF is a picture (scanned), so its text can't be read. Upload the Word or Excel file it came from, or type the list in BusinessIQ."]
+
+    if not res.rows and not unreadable:
+        raise HTTPException(status_code=422, detail=(
+            "No products were found in this file. Each product needs at least a name. "
+            "Download a template to see the layout BusinessIQ reads."))
+    preview = await build_preview(db, ctx.organization_id, ctx.currency_exponent, res.rows) if res.rows else {
+        "rows": [], "counts": {"new": 0, "update": 0, "error": 0, "warning": 0}}
+    return {**preview, "file_kind": res.kind, "notes": notes, "unreadable": unreadable[:30], "used_ai": used_ai}
+
+
+class TypedListIn(BaseModel):
+    text: str = Field(min_length=1, max_length=500_000)
+
+
+@router.post("/import/typed")
+async def read_typed_list(
+    body: TypedListIn,
+    ctx: OrgContext = Depends(require_permission("products.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Read a list the owner typed in BusinessIQ, one product per line. Nothing is saved."""
+    from app.services.product_preview import build_preview
+    from app.services.product_reader import read_typed
+
+    check_user_limit("import", str(ctx.user.id))
+    res = await run_in_threadpool(read_typed, body.text)
+    unreadable = [u for u in res.unreadable if len(u) > 2][:30]
+    if not res.rows:
+        raise HTTPException(status_code=422, detail=(
+            "No products found. Type one product per line, like the example: name, selling price, quantity."))
+    preview = await build_preview(db, ctx.organization_id, ctx.currency_exponent, res.rows)
+    return {**preview, "file_kind": "typed", "notes": res.notes, "unreadable": unreadable, "used_ai": False}
+
+
+@router.post("/import/check")
+async def check_product_rows(
+    body: PreviewRowsIn,
+    ctx: OrgContext = Depends(require_permission("products.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Check rows again after the owner edits them in the preview."""
+    from app.services.product_preview import build_preview
+
+    return await build_preview(db, ctx.organization_id, ctx.currency_exponent, body.rows)
+
+
+# ---------------------------------------------------------------------------
+# AI product entry (Growth and Pro): the owner writes or says their list,
+# the AI turns it into rows, and the same preview and import are used.
+# ---------------------------------------------------------------------------
+
+AI_PRODUCTS_PROMPT = (
+    "You help a shop owner add products to BusinessIQ, their bookkeeping app. Read everything the owner wrote "
+    "(several messages may add to or correct the list; the latest message wins) and return the full, current product list. "
+    "For each product: name (include size or weight if said, e.g. 'White Rice 25kg'), category, quantity in stock, "
+    "unit (bag, carton, tin, pack, bottle, piece, kg...), purchase price for ONE unit, selling price for ONE unit, barcode. "
+    "Rules: never invent a price, quantity, category, barcode or supplier that was not said. Amounts are numbers only "
+    "(2k = 2000). If the owner gives a total for several units ('100 bags for 2000'), the price for one is the total "
+    "divided by the quantity, and say so in questions so they can confirm. If something important is missing or unclear "
+    "(no selling price, an unclear product), ask one short, plain question per problem in questions, in the owner's "
+    "language. Keep reply to one or two friendly sentences saying what you understood."
+)
+
+AI_PRODUCTS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "products": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "category": {"type": "string"},
+                    "opening_stock": {"type": "string"},
+                    "unit": {"type": "string"},
+                    "cost_price": {"type": "string"},
+                    "selling_price": {"type": "string"},
+                    "barcode": {"type": "string"},
+                },
+                "required": ["name"],
+            },
+        },
+        "questions": {"type": "array", "items": {"type": "string"}},
+        "reply": {"type": "string"},
+    },
+    "required": ["products", "reply"],
+}
+
+
+class AIProductsIn(BaseModel):
+    messages: list[str] = Field(min_length=1, max_length=20)
+
+
+@router.post("/ai/read", dependencies=[Depends(require_feature("ai_products"))])
+async def ai_read_products(
+    body: AIProductsIn,
+    ctx: OrgContext = Depends(require_permission("products.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Turn what the owner wrote into product rows for the preview. Nothing is saved here."""
+    from app.config import settings
+    from app.services import ai_gemini
+    from app.services.product_import import clean_text
+    from app.services.product_preview import build_preview
+
+    if settings.ai_backend != "gemini":
+        raise HTTPException(status_code=503, detail="The AI is not switched on yet. Use Upload your list for now.")
+    check_user_limit("import", str(ctx.user.id))
+    text_in = "\n\n".join(f"Message {i + 1}: {m.strip()[:6000]}" for i, m in enumerate(body.messages) if m.strip())
+    if not text_in:
+        raise HTTPException(status_code=422, detail="Write your products first")
+    try:
+        out = await ai_gemini.gemini_json(AI_PRODUCTS_PROMPT + f" Prices are in {ctx.currency.upper()}.",
+                                          [{"text": text_in}], AI_PRODUCTS_SCHEMA, max_tokens=8192)
+    except ai_gemini.GeminiBusy as exc:
+        raise HTTPException(status_code=503, detail="The AI is busy right now. Try again in a minute.") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="The AI could not read that. Try again, or write one product per line.") from exc
+
+    raw = []
+    for p in (out.get("products") or [])[:2000]:
+        rec = {f: clean_text(p.get(f)) for f in ("name", "category", "opening_stock", "unit", "cost_price", "selling_price", "barcode")
+               if p.get(f) not in (None, "")}
+        if rec.get("name"):
+            rec["source"] = "chat"
+            raw.append(rec)
+    preview = await build_preview(db, ctx.organization_id, ctx.currency_exponent, raw) if raw else {
+        "rows": [], "counts": {"new": 0, "update": 0, "error": 0, "warning": 0}}
+    return {
+        **preview,
+        "reply": clean_text(out.get("reply") or "") or (f"I found {len(raw)} products." if raw else "I couldn't find any products in that."),
+        "questions": [clean_text(q) for q in (out.get("questions") or []) if q][:10],
+    }
+
+
+class ExportRowsIn(BaseModel):
+    rows: list[dict] = Field(min_length=1, max_length=5000)
+
+
+@router.post("/export-list")
+async def export_product_list(
+    body: ExportRowsIn,
+    ctx: OrgContext = Depends(require_permission("products.view")),
+):
+    """An Excel copy of a product list (e.g. the one made with the AI), for the owner's records."""
+    import io as _io
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Products"
+    cols = [("name", "Name"), ("category", "Category"), ("cost_price", "Purchase price"), ("selling_price", "Selling price"),
+            ("unit", "Unit"), ("opening_stock", "Quantity in stock"), ("barcode", "Barcode"), ("sku", "SKU")]
+    ws.append([h for _, h in cols])
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    for r in body.rows:
+        ws.append([str(r.get(k) or "") for k, _ in cols])
+    for col, width in zip("ABCDEFGH", (30, 16, 15, 14, 11, 18, 18, 14)):
+        ws.column_dimensions[col].width = width
+    buf = _io.BytesIO()
+    wb.save(buf)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="businessiq-product-list.xlsx"'},
+    )
 
 
 @router.post("/import", response_model=ImportBatchOut)
@@ -424,6 +650,15 @@ async def import_products(
             ).scalars().all()
         )
 
+    chosen_ids = {r.row_number: r.product_id for r in body.rows if r.product_id}
+    existing_by_id: dict[uuid.UUID, Product] = {}
+    if chosen_ids:
+        for product in (await db.execute(
+            select(Product).where(Product.organization_id == ctx.organization_id, Product.id.in_(set(chosen_ids.values())))
+            .with_for_update()
+        )).scalars().all():
+            existing_by_id[product.id] = product
+
     barcodes = [row.barcode for row in rows if row.barcode]
     skus = [row.sku.lower() for row in rows if row.sku]
     existing_by_barcode: dict[str, Product] = {}
@@ -475,7 +710,8 @@ async def import_products(
         if key in already:
             skipped += 1
             continue
-        match = (existing_by_barcode.get(row.barcode) if row.barcode else None) or (
+        match = existing_by_id.get(chosen_ids.get(row.row_number)) or (
+            existing_by_barcode.get(row.barcode) if row.barcode else None) or (
             existing_by_sku.get(row.sku.lower()) if row.sku else None
         )
         category_id = categories.get(row.category.lower()) if row.category else None
@@ -525,7 +761,7 @@ async def import_products(
         product = Product(
             organization_id=ctx.organization_id,
             name=row.name,
-            sku=row.sku,
+            sku=row.sku or await generate_sku(db, ctx.organization_id, row.name),
             barcode=row.barcode,
             unit=row.unit or "piece",
             description=row.description,
@@ -579,6 +815,7 @@ async def import_products(
             details={
                 "created": created,
                 "updated": updated,
+                "source": body.source,
                 "opening_stock_units": sum(r.opening_stock for _, r in stock_rows),
             },
         )

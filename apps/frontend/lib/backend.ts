@@ -187,7 +187,8 @@ async function sendRequest<T>(
   },
 ): Promise<T> {
   const { data: { session } } = await supabase.auth.getSession();
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const headers: Record<string, string> = isForm ? {} : { 'Content-Type': 'application/json' };
   if (session?.access_token) headers.Authorization = `Bearer ${session.access_token}`;
   if (options.organizationId) headers['X-Organization-Id'] = options.organizationId;
   if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
@@ -200,7 +201,7 @@ async function sendRequest<T>(
     response = await fetch(`${API_URL}/api/v1${path}`, {
       method,
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: options.body === undefined ? undefined : isForm ? (options.body as FormData) : JSON.stringify(options.body),
       signal: options.signal,
     });
   } catch (error) {
@@ -230,6 +231,29 @@ async function sendRequest<T>(
     if (!path.startsWith('/assistant') && !path.startsWith('/auth')) emitDataChanged('any');
   }
   return result as T;
+}
+
+/** Download a file the API makes (e.g. an Excel copy of a product list). Web only. */
+export async function downloadFromApi(path: string, organizationId: string, body: unknown, filename: string): Promise<void> {
+  const { data: { session } } = await supabase.auth.getSession();
+  const res = await fetch(`${API_URL}/api/v1${path}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Organization-Id': organizationId,
+      ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new BackendError('Could not make the file. Try again.', res.status);
+  const blob = await res.blob();
+  if (typeof document === 'undefined') return;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
 export function createIdempotencyKey(): string {
@@ -497,6 +521,7 @@ export function getPublicConfig(): Promise<PublicConfig> {
 
 export interface ImportRowPayload {
   row_number: number;
+  product_id?: string | null;
   name?: string | null;
   sku?: string | null;
   barcode?: string | null;
@@ -545,10 +570,27 @@ export const backendProductApi = {
     mode: 'create_or_update' | 'create_only',
     idempotencyKey: string,
     priceCurrency: string | null = null,
+    source: 'file' | 'typed' | 'ai' | 'chat' | 'paste' | 'spreadsheet' = 'spreadsheet',
   ): Promise<ImportBatchResult> {
     return backendRequest('/products/import', {
-      method: 'POST', organizationId, idempotencyKey, body: { rows, mode, price_currency: priceCurrency },
+      method: 'POST', organizationId, idempotencyKey, body: { rows, mode, price_currency: priceCurrency, source },
     });
+  },
+  /** Read a list typed in BusinessIQ, one product per line. Nothing is saved. */
+  readTyped(organizationId: string, text: string): Promise<ProductPreview> {
+    return backendRequest('/products/import/typed', { method: 'POST', organizationId, body: { text } });
+  },
+  /** Read an uploaded list (Excel, Word, PDF). Nothing is saved. */
+  readFile(organizationId: string, form: FormData): Promise<ProductPreview> {
+    return backendRequest('/products/import/read', { method: 'POST', organizationId, body: form });
+  },
+  /** Check rows again after the owner edits them. Nothing is saved. */
+  checkRows(organizationId: string, rows: Record<string, string | number | null>[]): Promise<ProductPreview> {
+    return backendRequest('/products/import/check', { method: 'POST', organizationId, body: { rows } });
+  },
+  /** AI product entry (Growth and Pro): what the owner wrote, as preview rows. Nothing is saved. */
+  aiRead(organizationId: string, messages: string[]): Promise<ProductPreview & { reply: string; questions: string[] }> {
+    return backendRequest('/products/ai/read', { method: 'POST', organizationId, body: { messages } });
   },
   lookup(organizationId: string, code: string): Promise<BackendProduct> {
     return backendRequest(`/products/lookup?code=${encodeURIComponent(code)}`, { organizationId });
@@ -1269,3 +1311,29 @@ export const documentsApi = {
     return backendRequest<{ invoice_due_days: number; document_note: string | null }>('/documents/settings', { method: 'PUT', organizationId, body });
   },
 };
+
+
+// ---------------------------------------------------------------------------
+// Product upload preview
+// ---------------------------------------------------------------------------
+
+export type PreviewField = 'name' | 'category' | 'cost_price' | 'selling_price' | 'unit' | 'opening_stock' | 'barcode' | 'sku' | 'reorder_level' | 'description';
+
+export interface PreviewRow {
+  row_number: number;
+  values: Record<PreviewField, string>;
+  source: 'file' | 'typed' | 'ai' | 'chat';
+  issues: { field: PreviewField | null; level: 'error' | 'warning'; message: string }[];
+  status: 'new' | 'update' | 'error';
+  product_id: string | null;
+  match: { name: string; by: 'barcode' | 'sku' | 'name' | 'chosen'; sku: string | null } | null;
+}
+
+export interface ProductPreview {
+  rows: PreviewRow[];
+  counts: { new: number; update: number; error: number; warning: number };
+  file_kind?: string;
+  notes?: string[];
+  unreadable?: string[];
+  used_ai?: boolean;
+}

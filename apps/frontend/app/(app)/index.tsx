@@ -597,7 +597,7 @@ function Legend({ color, label, value }: { color: string; label: string; value: 
 
 function GettingStarted({ onGo }: { onGo: (path: string) => void }) {
   const steps = [
-    { title: 'Bring in your products', text: 'Upload your list from Excel or CSV, scan barcodes, or add them by hand. Include the stock you have now.', path: '/(app)/products/import', cta: 'Import products', Icon: FileSpreadsheet },
+    { title: 'Bring in your products', text: 'Type your products one per line, or upload a list from Excel, Word or PDF. Include the stock you have now.', path: '/(app)/products/import', cta: 'Add products', Icon: FileSpreadsheet },
     { title: 'Record your first sale', text: 'Use the point of sale. Revenue, profit and stock update the moment you save.', path: '/(app)/sales/new', cta: 'Open point of sale', Icon: ShoppingCart },
     { title: 'Add an expense', text: 'Rent, transport, salaries: every cost you record shows up in your profit straight away.', path: '/(app)/expenses/new', cta: 'Record expense', Icon: Receipt },
   ];
