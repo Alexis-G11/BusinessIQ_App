@@ -41,9 +41,6 @@ from app.routers import (
     documents,
 )
 from app.routers import health as business_health
-from app.routers import report_docs
-from app.routers import money as money_router
-from app.routers import owed
 from app.security import SecurityHeadersMiddleware
 
 logging.basicConfig(
@@ -158,8 +155,5 @@ app.include_router(whatsapp.router)
 app.include_router(stock.router, dependencies=[Depends(plan_guard)])
 app.include_router(stock.cron_router)
 app.include_router(business_health.router, dependencies=[Depends(plan_guard)])
-app.include_router(report_docs.router, dependencies=[Depends(plan_guard)])
-app.include_router(money_router.router)
-app.include_router(owed.router, dependencies=[Depends(plan_guard)])
 app.include_router(business_data.router)
 app.include_router(currencies.router, dependencies=[Depends(plan_guard)])
