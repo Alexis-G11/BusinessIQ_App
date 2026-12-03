@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { backendAnalyticsApi, type DataCheck, type DataCheckItem } from '@/lib/backend';
 import { useLayout } from '@/hooks/useLayout';
+import { ModuleManual } from '@/components/setup/ModuleManual';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme';
 
 /**
@@ -45,7 +46,7 @@ const MANUAL: Section[] = [
     steps: [
       'Count everything on the same day, before you sell anything that day.',
       'Count the shelves and the store room. Do not guess, and do not copy an old list.',
-      'Enter the count as the product\'s stock when you add it, or later in Stock: open the product, choose Change the number, then Count fix.',
+      'Enter the count as the product\'s stock when you add it, or later in Stock: open the product, choose Change the number, then Count fix (in Inventory).',
       'If you skip this, BusinessIQ will show stock below zero and the stock alerts will be wrong.',
     ],
   },
@@ -79,7 +80,7 @@ const MANUAL: Section[] = [
   {
     title: 'Every month',
     steps: [
-      'Count your stock again and enter it in Stock: open the product, choose Change the number, then Count fix. It corrects theft, breakage and mistakes.',
+      'Count your stock again and enter it in Stock: open the product, choose Change the number, then Count fix (in Inventory). It corrects theft, breakage and mistakes.',
       'Update cost prices when your supplier changes prices.',
     ],
   },
@@ -156,9 +157,9 @@ export default function SetupGuideScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={[styles.content, isPhone && { padding: spacing.md }]}>
       <View>
-        <Text style={[styles.pageTitle, isPhone && { fontSize: fontSizes.xl }]}>Set up your data right</Text>
+        <Text style={[styles.pageTitle, isPhone && { fontSize: fontSizes.xl }]}>Setup guide and manual</Text>
         <Text style={styles.pageSubtitle}>
-          BusinessIQ can only be as accurate as what you enter. Follow this guide and check your data here every week.
+          BusinessIQ can only be as accurate as what you enter. Follow this guide, check your data here every week, and learn what each part of BusinessIQ does further down.
         </Text>
       </View>
 
@@ -200,7 +201,7 @@ export default function SetupGuideScreen() {
         </Card>
       )}
 
-      <Text style={styles.sectionTitle}>The guide</Text>
+      <Text style={styles.sectionTitle}>Getting set up</Text>
       {MANUAL.map((s, i) => (
         <Card key={s.title}>
           <TouchableOpacity onPress={() => setOpen((o) => ({ ...o, [i]: !o[i] }))} accessibilityRole="button" style={styles.secHead}>
@@ -220,6 +221,8 @@ export default function SetupGuideScreen() {
           )}
         </Card>
       ))}
+
+      <ModuleManual />
     </ScrollView>
   );
 }

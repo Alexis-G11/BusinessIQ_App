@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
-import { useRouter, usePathname } from 'expo-router';
+import { useGlobalSearchParams, useRouter, usePathname } from 'expo-router';
 import { Logo } from '@/components/brand/Logo';
 import { navSections as baseSections } from '@/lib/navigation';
 import { backendFeedbackApi, whatsappLive } from '@/lib/backend';
@@ -36,6 +36,7 @@ const OWNER_SECTION = {
 export function Sidebar({ collapsed, onToggle, onNavigate }: SidebarProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const search = useGlobalSearchParams<{ tab?: string }>();
   const [owner, setOwner] = useState(false);
   const { currentBusiness } = useBusiness();
   const plan = usePlan(currentBusiness?.id);
@@ -59,16 +60,25 @@ export function Sidebar({ collapsed, onToggle, onNavigate }: SidebarProps) {
     return <Icon size={size} color={color} strokeWidth={2} />;
   };
 
+  // Pages that sit under one menu item through tabs at the top of the page.
+  const ALSO: Record<string, string[]> = { '/sales': ['/invoices'], '/customers': ['/suppliers'] };
   const matches = (href: string) => {
-    const path = href.replace('/(app)', '') || '/';
+    const [raw, query] = href.split('?');
+    const path = raw.replace('/(app)', '') || '/';
+    const under = (p: string) => pathname === p || pathname.startsWith(p + '/');
     if (path === '/') return pathname === '/';
-    return pathname === path || pathname.startsWith(path + '/');
+    if (!under(path) && !(ALSO[path] ?? []).some(under)) return false;
+    if (path === '/stock' && query) {
+      // "Stock alerts" is the Running low tab; "Inventory" is every other stock tab.
+      const tab = search.tab || 'low';
+      return query === 'tab=low' ? tab === 'low' : tab !== 'low';
+    }
+    return true;
   };
-  // Only the most specific matching entry is highlighted (e.g. "Upload sales", not also "Sales & POS").
   const isActive = (href: string) => {
     if (!matches(href)) return false;
-    const length = href.length;
-    return !navSections.some((section) => section.items.some((item) => item.href.length > length && matches(item.href)));
+    const length = href.split('?')[0].length;
+    return !navSections.some((section) => section.items.some((item) => item.href.split('?')[0].length > length && matches(item.href)));
   };
 
   return (

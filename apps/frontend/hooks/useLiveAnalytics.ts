@@ -24,6 +24,7 @@ export function useLiveAnalytics(query: DashboardQuery, onChange: () => void) {
   const cached = currentBusiness ? backendAnalyticsApi.cachedLive(currentBusiness.id, query) ?? null : null;
   const [data, setData] = useState<LiveAnalytics | null>(cached);
   const [error, setError] = useState<string | null>(null);
+  const [locked, setLocked] = useState(false);
   const [newSaleId, setNewSaleId] = useState<string | null>(null);
   const pulseRef = useRef<string | null>(cached?.pulse ?? null);
   const latestRef = useRef<string | null>(cached?.recent_sales[0]?.id ?? null);
@@ -49,6 +50,7 @@ export function useLiveAnalytics(query: DashboardQuery, onChange: () => void) {
       if (changed) changeRef.current();
     } catch (e) {
       if ((e as Error).name === 'AbortError') return;
+      if ((e as { status?: number }).status === 402) { setLocked(true); return; }
       setError(e instanceof Error ? e.message : 'Could not load live numbers.');
     }
   }, [currentBusiness, key]);
@@ -84,5 +86,5 @@ export function useLiveAnalytics(query: DashboardQuery, onChange: () => void) {
     return () => clearTimeout(t);
   }, [newSaleId]);
 
-  return { live: data, liveError: error, newSaleId, reloadLive: load };
+  return { live: data, liveError: error, liveLocked: locked, newSaleId, reloadLive: load };
 }

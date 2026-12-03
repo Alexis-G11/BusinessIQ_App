@@ -12,6 +12,7 @@ import { documentsApi, type DocumentQuery, type DocumentRow, type DocumentSummar
 import { money } from '@/lib/documentHtml';
 import { onDataChanged } from '@/lib/events';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme';
+import { PageTabs, SALES_TABS } from '@/components/nav/PageTabs';
 
 const PAGE = 50;
 const KINDS: { key: NonNullable<DocumentQuery['kind']>; label: string }[] = [
@@ -100,6 +101,7 @@ export default function InvoicesScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      <PageTabs tabs={SALES_TABS} />
       <View style={styles.header}>
         <View style={{ flexShrink: 1, minWidth: 220 }}>
           <Text style={styles.pageTitle}>Invoices & receipts</Text>

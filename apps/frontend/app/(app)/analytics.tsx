@@ -6,6 +6,9 @@ import { useBusiness } from '@/context/BusinessContext';
 import { useLiveDashboard } from '@/hooks/useLiveDashboard';
 import { useLiveAnalytics } from '@/hooks/useLiveAnalytics';
 import { FilterSelect } from '@/components/ui/FilterSelect';
+import { FeedbackPrompt } from '@/components/feedback/FeedbackPrompt';
+import { DataCheckNotice } from '@/components/setup/DataCheckNotice';
+import { DashCard, GettingStarted, HealthPanel, MoneyByCurrencyPanel, ProductMatrix } from '@/components/analytics/DashboardParts';
 import { Button } from '@/components/ui/Button';
 import { ErrorState, LoadingState } from '@/components/ui/States';
 import {
@@ -108,7 +111,7 @@ export default function AnalyticsScreen() {
     [data?.period_start, data?.period_end, query.days], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const onBooksChanged = useCallback(() => { void refresh(); }, [refresh]);
-  const { live, newSaleId, reloadLive } = useLiveAnalytics(liveQuery, onBooksChanged);
+  const { live, liveLocked, newSaleId, reloadLive } = useLiveAnalytics(liveQuery, onBooksChanged);
 
   useEffect(() => {
     if (!currentBusiness) return;
@@ -283,6 +286,12 @@ export default function AnalyticsScreen() {
           </Pressable>
         </View>
 
+        <View style={[{ paddingHorizontal: sm ? 14 : 24, gap: 12 }]}>
+          <DataCheckNotice />
+          <FeedbackPrompt />
+          {!data.has_activity ? <GettingStarted onGo={(path) => router.push(path as never)} /> : null}
+        </View>
+
         {/* Slicers */}
         <View style={[styles.slicers, sm && { paddingHorizontal: 14 }]}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.periods}>
@@ -355,7 +364,7 @@ export default function AnalyticsScreen() {
 
                 <Tile
                   title="Today by hour"
-                  subtitle={live ? `Compared with last ${compareDay}` : 'Loading…'}
+                  subtitle={live ? `Compared with last ${compareDay}` : liveLocked ? 'Part of the Pro plan' : 'Loading…'}
                   width={box.hour.w}
                   height={box.hour.h}
                 >
@@ -378,6 +387,11 @@ export default function AnalyticsScreen() {
                         />
                       </View>
                     </>
+                  ) : liveLocked ? (
+                    <View style={[styles.emptyVisual, { gap: 10 }]}>
+                      <Text style={styles.emptyText}>The live hour-by-hour view is part of the Pro plan.</Text>
+                      <Button label="See plans" size="sm" onPress={() => router.push('/(app)/billing' as never)} />
+                    </View>
                   ) : <View style={styles.emptyVisual}><Text style={styles.emptyText}>Loading live numbers…</Text></View>}
                 </Tile>
 
@@ -471,7 +485,7 @@ export default function AnalyticsScreen() {
                       <StockCount icon={<PackageX size={14} color={viz.down} />} n={data.inventory.out_of_stock} label="out" />
                     </View>
                     {data.inventory.low_stock + data.inventory.out_of_stock > 0 ? (
-                      <Pressable onPress={() => router.push('/alerts' as never)} accessibilityRole="link">
+                      <Pressable onPress={() => router.push('/(app)/stock?tab=low' as never)} accessibilityRole="link">
                         <Text style={styles.link}>See what to reorder</Text>
                       </Pressable>
                     ) : null}
@@ -497,6 +511,19 @@ export default function AnalyticsScreen() {
               </View>
             </View>
           )}
+        </View>
+        <View style={{ paddingHorizontal: sm ? 14 : 24, gap: 16, marginTop: 16 }}>
+          <DashCard>
+            <ProductMatrix narrow={sm} data={data} compact={(n: number) => formatCompactCurrency(n, data.currency, data.currency_exponent)} onOpen={() => router.push('/(app)/products' as never)} />
+          </DashCard>
+          <DashCard>
+            <HealthPanel data={data} compact={(n: number) => formatCompactCurrency(n, data.currency, data.currency_exponent)} onAlerts={() => router.push('/(app)/stock?tab=low' as never)} />
+          </DashCard>
+          {(data.money_by_currency?.length ?? 0) > 0 ? (
+            <DashCard>
+              <MoneyByCurrencyPanel narrow={sm} data={data} onOpen={() => router.push('/(app)/settings/currencies' as never)} />
+            </DashCard>
+          ) : null}
         </View>
       </ScrollView>
 

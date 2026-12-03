@@ -9,6 +9,7 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/ui/States';
 import { formatCurrency } from '@/lib/format';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 import { Plus, Search, Users, Phone, Mail } from 'lucide-react-native';
+import { PageTabs, CONTACT_TABS } from '@/components/nav/PageTabs';
 
 export default function CustomersScreen() {
   const router = useRouter();
@@ -28,6 +29,7 @@ export default function CustomersScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      <PageTabs tabs={CONTACT_TABS} />
       <View style={styles.header}>
         <View style={{ flexShrink: 1, minWidth: 220 }}>
           <Text style={styles.pageTitle}>Customers</Text>

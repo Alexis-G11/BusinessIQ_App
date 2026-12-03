@@ -11,6 +11,7 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/ui/States';
 import { formatCurrency, formatDate } from '@/lib/format';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 import { FileUp, Plus, Search, ShoppingCart } from 'lucide-react-native';
+import { PageTabs, SALES_TABS } from '@/components/nav/PageTabs';
 
 export default function SalesScreen() {
   const router = useRouter();
@@ -43,6 +44,7 @@ export default function SalesScreen() {
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
     >
+      <PageTabs tabs={SALES_TABS} />
       <View style={styles.header}>
         <View style={{ flexShrink: 1, minWidth: 220 }}>
           <Text style={styles.pageTitle}>Sales & POS</Text>

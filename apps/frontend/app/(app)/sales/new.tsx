@@ -17,6 +17,7 @@ import { Search, Plus, Minus, Trash2, ShoppingCart } from 'lucide-react-native';
 import { CurrencySelect } from '@/components/ui/CurrencySelect';
 import { FilterSelect } from '@/components/ui/FilterSelect';
 import { useCurrencies } from '@/hooks/useCurrencies';
+import { PageTabs, SALES_TABS } from '@/components/nav/PageTabs';
 
 interface CartItem {
   productId: string;
@@ -234,6 +235,7 @@ export default function NewSaleScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      <PageTabs tabs={SALES_TABS} />
       {invoice === '1' && (
         <View style={{ backgroundColor: colors.mint, borderRadius: 8, padding: spacing.md, marginBottom: spacing.md }}>
           <Text style={{ fontSize: fontSizes.sm, color: colors.text, lineHeight: 20 }}>

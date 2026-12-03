@@ -23,6 +23,7 @@ import {
   type SalesProgress,
 } from '@/lib/salesImport';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme';
+import { PageTabs, SALES_TABS } from '@/components/nav/PageTabs';
 
 type Stage = 'choose' | 'map' | 'running' | 'done';
 const MB = 1024 * 1024;
@@ -122,6 +123,7 @@ export default function SalesImportScreen() {
 
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.content}>
+      <PageTabs tabs={SALES_TABS} />
       <Text style={styles.title}>Upload sales</Text>
       <Text style={styles.subtitle}>
         Use a sales report exported from your till or POS. BusinessIQ records each receipt once, takes the items out of stock and updates your books. Uploading the same report again never counts a sale twice.

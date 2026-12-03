@@ -17,7 +17,7 @@ export const navSections: NavSection[] = [
     label: 'Overview',
     items: [
       { label: 'Today', href: '/(app)/today', icon: 'CalendarCheck' },
-      { label: 'Dashboard', href: '/(app)', icon: 'LayoutDashboard' },
+      { label: 'Analytics', href: '/(app)/analytics', icon: 'TrendingUp' },
       { label: 'Business Health', href: '/(app)/health', icon: 'Activity' },
     ],
   },
@@ -25,13 +25,10 @@ export const navSections: NavSection[] = [
     label: 'Operations',
     items: [
       { label: 'Sales & POS', href: '/(app)/sales', icon: 'ShoppingCart' },
-      { label: 'Upload sales', href: '/(app)/sales/import', icon: 'FileUp' },
-      { label: 'Daily totals', href: '/(app)/sales/daily', icon: 'CalendarCheck' },
       { label: 'Products & Services', href: '/(app)/products', icon: 'Package' },
-      { label: 'Stock', href: '/(app)/stock', icon: 'Boxes' },
-      { label: 'Suppliers', href: '/(app)/suppliers', icon: 'Building2' },
-      { label: 'Customers', href: '/(app)/customers', icon: 'Users' },
-      { label: 'Invoices & receipts', href: '/(app)/invoices', icon: 'FileText' },
+      { label: 'Inventory', href: '/(app)/stock?tab=all', icon: 'Boxes' },
+      { label: 'Stock alerts', href: '/(app)/stock?tab=low', icon: 'Bell' },
+      { label: 'Contacts', href: '/(app)/customers', icon: 'Users' },
       { label: 'Payments', href: '/(app)/payments', icon: 'CreditCard' },
     ],
   },
@@ -47,7 +44,6 @@ export const navSections: NavSection[] = [
   {
     label: 'Intelligence',
     items: [
-      { label: 'Analytics', href: '/(app)/analytics', icon: 'TrendingUp' },
       { label: 'AI Assistant', href: '/(app)/ai-assistant', icon: 'Sparkles' },
       { label: 'WhatsApp', href: '/(app)/settings/whatsapp', icon: 'MessageCircle' },
     ],

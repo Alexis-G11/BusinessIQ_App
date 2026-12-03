@@ -13,6 +13,7 @@ import { backendBookkeepingApi, type DailyTotals, type StockCountPreview, type T
 import { moneyToCents } from '@/lib/api';
 import { formatCurrency } from '@/lib/format';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme';
+import { PageTabs, SALES_TABS } from '@/components/nav/PageTabs';
 
 const METHODS: { key: TotalsMethod; label: string }[] = [
   { key: 'cash', label: 'Cash' },
@@ -144,6 +145,7 @@ export default function DailyTotalsScreen() {
 
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.content}>
+      <PageTabs tabs={SALES_TABS} />
       <Text style={styles.title}>Daily totals</Text>
       <Text style={styles.subtitle}>
         Selling on another till or POS? Enter the totals from its end-of-day report (Z-report) once a day. Your revenue, cash and dashboard stay up to date without entering every sale.
