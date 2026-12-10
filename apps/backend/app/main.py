@@ -41,6 +41,7 @@ from app.routers import (
     documents,
 )
 from app.routers import health as business_health
+from app.routers import contact_balances, pos
 from app.routers import report_docs
 from app.routers import money as money_router
 from app.routers import owed
@@ -135,6 +136,8 @@ async def health_db(db: AsyncSession = Depends(get_db)):
 app.include_router(auth.router)
 app.include_router(products.router)
 app.include_router(categories.router)
+app.include_router(contact_balances.router, dependencies=[Depends(plan_guard)])  # before /customers/{id}
+app.include_router(pos.router, dependencies=[Depends(plan_guard)])
 app.include_router(customers.router, dependencies=[Depends(plan_guard)])
 app.include_router(suppliers.router, dependencies=[Depends(plan_guard)])
 app.include_router(inventory.router)

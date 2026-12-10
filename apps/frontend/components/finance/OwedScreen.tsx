@@ -232,7 +232,7 @@ function Kpi({ label, value, note, tone }: { label: string; value: string; note?
   );
 }
 
-function StatementModal({ org, which, party, money, exp, cur, business, onClose }: {
+export function StatementModal({ org, which, party, money, exp, cur, business, onClose }: {
   org: string; which: Which; party: OwedParty; money: (c: number) => string; exp: number; cur: string; business: string; onClose: () => void;
 }) {
   const [from, setFrom] = useState(isoDay(new Date(Date.now() - 89 * 86400000)));

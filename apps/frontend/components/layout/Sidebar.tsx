@@ -61,7 +61,7 @@ export function Sidebar({ collapsed, onToggle, onNavigate }: SidebarProps) {
   };
 
   // Pages that sit under one menu item through tabs at the top of the page.
-  const ALSO: Record<string, string[]> = { '/sales': ['/invoices'], '/customers': ['/suppliers'] };
+  const ALSO: Record<string, string[]> = { '/sales': ['/invoices'], '/customers': ['/suppliers', '/contact'] };
   const matches = (href: string) => {
     const [raw, query] = href.split('?');
     const path = raw.replace('/(app)', '') || '/';

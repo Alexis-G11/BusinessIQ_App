@@ -1,6 +1,7 @@
 /** Order from a supplier: what, how many, when it arrives and how you pay. The goods wait as Pending until they come. */
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Search, X } from 'lucide-react-native';
 import { useBusiness } from '@/context/BusinessContext';
@@ -11,7 +12,7 @@ import { Button } from '@/components/ui/Button';
 import { SearchPicker } from '@/components/ui/SearchPicker';
 import { Pill } from '@/components/stock/StockUi';
 import { moneyToCents } from '@/lib/api';
-import { createIdempotencyKey } from '@/lib/backend';
+import { backendRequest, createIdempotencyKey } from '@/lib/backend';
 import { formatCurrency } from '@/lib/format';
 import { addDays, orderDraft, whenText, setOrderDraft, stockApi, type KnownProduct } from '@/lib/stock';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme';
@@ -77,8 +78,8 @@ export default function NewOrderScreen() {
   const set = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
 
   /** "Rice 25kg, 10, 32000": name, barcode or SKU, then how many, then the buying price if you know it. */
-  const readTyped = async () => {
-    const parsed = typed.split(/\r?\n/).map((raw) => raw.replace(/(\d),(?=\d{3}(?!\d))/g, '$1').trim())
+  const readTyped = async (text?: string) => {
+    const parsed = (text ?? typed).split(/\r?\n/).map((raw) => raw.replace(/(\d),(?=\d{3}(?!\d))/g, '$1').trim())
       .filter((l) => l && !l.startsWith('#')).map((l) => l.split(/[,;\t]/).map((x) => x.trim()));
     if (!parsed.length || !org) return;
     setTypedMsg('Looking them up…');
@@ -96,10 +97,63 @@ export default function NewOrderScreen() {
       const list = (xs: string[]) => `${xs.slice(0, 5).join(', ')}${xs.length > 5 ? ` and ${xs.length - 5} more` : ''}`;
       setTypedMsg([`${ok.length.toLocaleString()} added.`,
         several.length ? `More than one product matches ${list(several)}: type the full name or barcode.` : '',
-        missing.length ? `Not found: ${list(missing)}. Add them in Products first, or check the spelling.` : '',
+        missing.length ? `${missing.length.toLocaleString()} new product${missing.length === 1 ? '' : 's'}: add ${missing.length === 1 ? 'it' : 'them'} below.` : '',
       ].filter(Boolean).join(' '));
-      setTyped([...several, ...missing].length ? parsed.filter((p) => several.includes(p[0]) || missing.includes(p[0])).map((p) => p.join(', ')).join('\n') : '');
+      setNewOnes(parsed.filter((p) => missing.includes(p[0])).map((p) => ({ name: p[0], qty: p[1] ?? '1', cost: p[2] ?? '', price: '' })));
+      setTyped(several.length ? parsed.filter((p) => several.includes(p[0])).map((p) => p.join(', ')).join('\n') : '');
     } catch (e) { setTypedMsg(e instanceof Error ? e.message : 'Could not read the list.'); }
+  };
+
+  // Products on the list that BusinessIQ doesn't know yet: create them here, so they are not lost or duplicated.
+  const [newOnes, setNewOnes] = useState<{ name: string; qty: string; cost: string; price: string }[]>([]);
+  const [busyNew, setBusyNew] = useState(false);
+  const createNew = async () => {
+    if (!org) return;
+    const ready = newOnes.filter((n) => parseFloat(n.price.replace(/,/g, '')) > 0);
+    if (!ready.length) { setTypedMsg('Enter the selling price for each new product.'); return; }
+    setBusyNew(true);
+    try {
+      const made: KnownProduct[] = [];
+      for (const n of ready) {
+        const cents = (v: string) => Math.round((parseFloat(v.replace(/,/g, '')) || 0) * 100);
+        const r = await backendRequest<{ id: string; name: string; unit: string | null }>('/products', {
+          method: 'POST', organizationId: org, idempotencyKey: createIdempotencyKey(),
+          body: { name: n.name, cost_price_cents: cents(n.cost), selling_price_cents: cents(n.price), initial_stock: 0 } });
+        made.push({ id: r.id, name: r.name, unit: r.unit, on_hand: 0, cost_cents: cents(n.cost) });
+        setLines((ls) => [...ls, { product_id: r.id, quantity: String(parseInt(n.qty, 10) || 1), cost: n.cost }]);
+      }
+      remember(made);
+      setNewOnes((xs) => xs.filter((x) => !ready.includes(x)));
+      setTypedMsg(`${made.length} new product${made.length === 1 ? '' : 's'} added to your products and to this order.`);
+    } catch (e) { setTypedMsg(e instanceof Error ? e.message : 'Could not add the new products.'); }
+    finally { setBusyNew(false); }
+  };
+  const addAllLow = async () => {
+    if (!org) return;
+    setTypedMsg('Finding everything running low…');
+    try {
+      const low = await stockApi.low(org, true);
+      const want = low.items.filter((r) => r.buy > 0 && r.status !== 'soon');
+      remember(want.map((r) => ({ id: r.product_id, name: r.name, unit: r.unit, on_hand: r.stock, cost_cents: Math.round((r.cost_price ?? 0) * 100) })));
+      setLines((ls) => { const m = new Map(ls.map((l) => [l.product_id, l])); want.forEach((r) => { if (!m.has(r.product_id)) m.set(r.product_id, { product_id: r.product_id, quantity: String(r.buy), cost: '' }); }); return [...m.values()]; });
+      setTypedMsg(want.length ? `${want.length.toLocaleString()} products running low added, with the suggested amounts. Change any number you like.` : 'Nothing is running low right now.');
+    } catch (e) { setTypedMsg(e instanceof Error ? e.message : 'Could not load what is running low.'); }
+  };
+  const uploadFile = () => {
+    if (Platform.OS !== 'web' || !org) return;
+    const input = document.createElement('input');
+    input.type = 'file'; input.accept = '.xlsx,.xls,.csv,.txt,.docx,.pdf';
+    input.onchange = async () => {
+      const f = input.files?.[0];
+      if (!f) return;
+      setTypedMsg(`Reading ${f.name}…`);
+      try {
+        const form = new FormData(); form.append('file', f, f.name);
+        const r = await backendRequest<{ lines: string[]; count: number }>('/stock/order-file', { method: 'POST', organizationId: org, body: form });
+        await readTyped(r.lines.join('\n'));
+      } catch (e) { setTypedMsg(e instanceof Error ? e.message : 'Could not read the file.'); }
+    };
+    input.click();
   };
 
   const save = async () => {
@@ -205,6 +259,10 @@ export default function NewOrderScreen() {
         })}
         {lines.length > SHOW && !showAll ? <Button label={`Show all ${lines.length.toLocaleString()}`} variant="outline" onPress={() => setShowAll(true)} /> : null}
 
+        <View style={styles.pills}>
+          <Button label="Add everything running low" variant="outline" size="sm" onPress={() => { void addAllLow(); }} />
+          <Button label="Upload a list (Excel, CSV, Word, PDF)" variant="outline" size="sm" onPress={uploadFile} />
+        </View>
         <View style={styles.typed}>
           <Text style={styles.fieldLabel}>Or type a list: one product per line, with how many and the buying price</Text>
           <TextInput value={typed} onChangeText={setTyped} multiline placeholder={'Rice 25kg, 10, 32000\nCooking oil 5L, 12'}
@@ -214,6 +272,24 @@ export default function NewOrderScreen() {
             {typedMsg ? <Text style={[styles.small, { flex: 1 }]}>{typedMsg}</Text> : null}
           </View>
         </View>
+        {newOnes.length ? (
+          <View style={styles.typed}>
+            <Text style={styles.fieldLabel}>New products (not in BusinessIQ yet): enter the price you will sell each one for</Text>
+            {newOnes.slice(0, 100).map((n, i) => (
+              <View key={n.name + i} style={styles.pills}>
+                <Text style={[styles.small, { flex: 1, minWidth: 140, color: colors.text }]}>{`${n.name} · ${n.qty} at ${n.cost || '?'}`}</Text>
+                <TextInput value={n.price} onChangeText={(v) => setNewOnes((xs) => xs.map((x, j) => (j === i ? { ...x, price: v } : x)))}
+                  placeholder="Selling price" keyboardType="decimal-pad" placeholderTextColor={colors.textSecondary}
+                  style={[styles.input, { width: 140 }]} accessibilityLabel={`Selling price of ${n.name}`} />
+                <Pressable onPress={() => setNewOnes((xs) => xs.filter((_, j) => j !== i))} accessibilityLabel={`Leave out ${n.name}`}>
+                  <X size={16} color={colors.textSecondary} />
+                </Pressable>
+              </View>
+            ))}
+            <Button label={`Add ${newOnes.length === 1 ? 'this product' : 'these products'} and order ${newOnes.length === 1 ? 'it' : 'them'}`}
+              size="sm" loading={busyNew} onPress={() => { void createNew(); }} />
+          </View>
+        ) : null}
       </Card>
 
       <Card padding="lg" style={styles.section}>

@@ -345,7 +345,7 @@ function ScanPanel({ org, onDone, busy }: { org: string; onDone: (lines: { item_
   );
 }
 
-function CameraScanner({ onCode }: { onCode: (c: string) => void }) {
+export function CameraScanner({ onCode }: { onCode: (c: string) => void }) {
   const ref = useRef<HTMLVideoElement | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {

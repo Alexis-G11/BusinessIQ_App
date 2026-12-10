@@ -76,6 +76,8 @@ PATH_FEATURES: list[tuple[str, set[str] | None, str]] = [
     ("/api/v1/payables", None, "receivables"),
     ("/api/v1/receivables", None, "receivables"),
     ("/api/v1/owed", None, "receivables"),
+    ("/api/v1/owed/receivables/statement", None, "credit"),     # a customer's statement, from their profile
+    ("/api/v1/owed/payables/statement", None, "purchases"),     # a supplier's statement, from their profile
     ("/api/v1/payments/supplier", None, "purchases"),
     ("/api/v1/payments", None, "credit"),
     ("/api/v1/customers", None, "credit"),

@@ -6,14 +6,15 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models.customer import Customer
 from app.models.organization import Organization
 from app.models.product import Product
-from app.models.sales import Sale
+from app.models.sales import Sale, SaleItem
+from app.models.payments import Payment, PaymentAllocation
 from app.permissions import OrgContext, require_permission
 from app.security import check_user_limit
 from app.services import stock_notify
@@ -278,6 +279,10 @@ async def list_sales(
     customer_id: uuid.UUID | None = None,
     payment_status: Literal["paid", "partial", "unpaid"] | None = None,
     with_customer: bool = False,
+    q: str | None = Query(default=None, max_length=80),          # sale number, receipt number or customer name
+    product_id: uuid.UUID | None = None,                           # sales that include this product
+    method: Literal["cash", "mobile_money", "card", "bank", "credit", "other"] | None = None,
+    status: Literal["completed", "refunded", "voided"] | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     ctx: OrgContext = Depends(require_permission("sales.view")),
@@ -298,6 +303,19 @@ async def list_sales(
         stmt = stmt.where(Sale.payment_status == payment_status)
     if with_customer:
         stmt = stmt.where(Sale.customer_id.is_not(None))
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(or_(Sale.reference.ilike(like), Sale.invoice_number.ilike(like), Customer.name.ilike(like)))
+    if product_id is not None:
+        stmt = stmt.where(select(SaleItem.id).where(SaleItem.sale_id == Sale.id, SaleItem.product_id == product_id).exists())
+    if status is not None:
+        stmt = stmt.where(Sale.status == status)
+    if method == "credit":   # sold on credit: not paid in full at the time
+        stmt = stmt.where(Sale.invoice_number.is_not(None))
+    elif method is not None:
+        stmt = stmt.where(select(PaymentAllocation.id).join(Payment, Payment.id == PaymentAllocation.payment_id).where(
+            PaymentAllocation.reference_type == "sale", PaymentAllocation.reference_id == Sale.id,
+            Payment.method == method).exists())
     stmt = stmt.order_by(Sale.sale_date.desc(), Sale.created_at.desc()).limit(limit).offset(offset)
     rows = (await db.execute(stmt)).all()
     return [

@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import File, UploadFile, APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -200,6 +200,36 @@ async def order_info(
 
 class MatchIn(BaseModel):
     names: list[str] = Field(min_length=1, max_length=so.MAX_ORDER_LINES)
+
+
+@router.post("/order-file")
+async def read_order_file(
+    file: UploadFile = File(...),
+    ctx: OrgContext = Depends(require_permission("inventory.view")),
+):
+    """Read an order list from Excel, CSV, Word or PDF: one line per product with how many and the buying price.
+    Returns plain lines ("name or barcode, quantity, cost") that the order form then matches to products."""
+    from fastapi.concurrency import run_in_threadpool
+    from app.services.product_reader import MAX_FILE_BYTES, read_upload
+
+    data = await file.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise HTTPException(422, "The file is too big. Split it into smaller files.")
+    try:
+        res = await run_in_threadpool(read_upload, file.filename or "", data)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    lines = []
+    for r in res.rows:
+        who = (r.get("barcode") or r.get("sku") or r.get("name") or "").strip()
+        if not who:
+            continue
+        qty = (r.get("opening_stock") or "1").replace(",", "").strip() or "1"
+        cost = (r.get("cost_price") or "").replace(",", "").strip()
+        lines.append(f"{who}, {qty}" + (f", {cost}" if cost else ""))
+    if not lines:
+        raise HTTPException(422, "No products found in this file. Put one product per row: name, how many, buying price.")
+    return {"lines": lines, "count": len(lines)}
 
 
 @router.post("/match")

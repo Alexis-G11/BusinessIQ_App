@@ -18,6 +18,7 @@ import { CurrencySelect } from '@/components/ui/CurrencySelect';
 import { FilterSelect } from '@/components/ui/FilterSelect';
 import { useCurrencies } from '@/hooks/useCurrencies';
 import { PageTabs, SALES_TABS } from '@/components/nav/PageTabs';
+import { PosPicker } from '@/components/pos/PosPicker';
 
 interface CartItem {
   productId: string;
@@ -246,7 +247,7 @@ export default function NewSaleScreen() {
       )}
       <View style={styles.header}>
         <Text style={styles.pageTitle}>New Sale</Text>
-        <Text style={styles.pageSubtitle}>Select products and complete the transaction</Text>
+        <Text style={styles.pageSubtitle}>Find a product, tap it to add it, then choose how the customer pays.</Text>
       </View>
 
       {error && <View style={styles.errorBox}><Text style={styles.errorText}>{error}</Text></View>}
@@ -255,39 +256,12 @@ export default function NewSaleScreen() {
       <View style={styles.mainRow}>
         {/* Product search and list */}
         <View style={styles.productPanel}>
-          <View style={styles.searchInputWrap}>
-            <Search size={18} color={colors.textSecondary} />
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Search products or scan a barcode..."
-              value={search}
-              onChangeText={setSearch}
-              onSubmitEditing={(event) => void handleBarcodeSubmit(event.nativeEvent.text)}
-              returnKeyType="done"
-              blurOnSubmit={false}
-              placeholderTextColor={colors.textSecondary}
-              accessibilityLabel="Search products or scan a USB or Bluetooth HID barcode"
-            />
-          </View>
-          <ScrollView style={styles.productList} contentContainerStyle={{ gap: spacing.sm }}>
-            {filteredProducts.length === 0 ? (
-              <Text style={styles.emptyText}>No products found.</Text>
-            ) : (
-              filteredProducts.map((product) => (
-                <TouchableOpacity
-                  key={product.id}
-                  style={styles.productItem}
-                  onPress={() => addToCart(product.id, product.name, Number(product.selling_price), product.price_currency ?? null)}
-                >
-                  <View style={styles.productItemInfo}>
-                    <Text style={styles.productItemName}>{product.name}</Text>
-                    <Text style={styles.productItemStock}>Stock: {Number(product.stock_quantity)} {product.unit}</Text>
-                  </View>
-                  <Text style={styles.productItemPrice}>{formatCurrency(Number(product.selling_price), (product.price_currency ?? cur.main).toUpperCase(), cur.exponentOf(product.price_currency ?? cur.main))}</Text>
-                </TouchableOpacity>
-              ))
-            )}
-          </ScrollView>
+          {currentBusiness ? (
+            <PosPicker org={currentBusiness.id}
+              price={(p) => formatCurrency(p.selling_price_cents / 100, (p.price_currency ?? cur.main).toUpperCase(), cur.exponentOf(p.price_currency ?? cur.main))}
+              onPick={(p) => addToCart(p.id, p.name, p.selling_price_cents / 100, p.price_currency ?? null)}
+              onBarcode={(code) => void handleBarcodeSubmit(code)} />
+          ) : null}
         </View>
 
         {/* Cart panel */}
