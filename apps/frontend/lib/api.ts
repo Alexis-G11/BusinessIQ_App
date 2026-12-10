@@ -903,7 +903,7 @@ export const saleApi = {
 
   quote(
     businessId: string,
-    data: { items: { product_id: string; quantity: number }[]; discount_cents: number; currency?: string | null },
+    data: { items: { product_id: string; quantity: number }[]; discount_cents: number; discount_percent?: number | null; currency?: string | null },
   ): Promise<{
     subtotal_cents: number;
     discount_cents: number;
@@ -925,6 +925,7 @@ export const saleApi = {
     data: {
       customer_id: string | null;
       discount_cents: number;
+      discount_percent?: number | null;
       items: { product_id: string; quantity: number }[];
       payments: { method: 'cash' | 'bank' | 'card' | 'mobile_money' | 'other'; amount_cents: number; currency?: string | null }[];
       currency?: string | null;

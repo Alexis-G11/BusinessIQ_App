@@ -21,7 +21,7 @@ from app.services import stock_notify
 from app.services.sales_import import MAX_LINES, import_sales_batch
 from app.money import validate_currency_precision
 from app.services.currency import Converter
-from app.services.sales_service import SaleItemInput, SalePaymentInput, create_sale, load_sale, unit_prices
+from app.services.sales_service import SaleItemInput, SalePaymentInput, create_sale, load_sale, percent_discount, unit_prices
 from app.services.sales_calc import SaleError, compute_totals
 
 router = APIRouter(prefix="/api/v1/sales", tags=["sales"])
@@ -45,6 +45,7 @@ class SaleCreate(BaseModel):
     items: list[SaleItemIn] = Field(min_length=1, max_length=100)
     payments: list[SalePaymentIn] = Field(default_factory=list, max_length=10)
     discount_cents: int = Field(default=0, ge=0, le=1_000_000_000_000_000)
+    discount_percent: Decimal | None = Field(default=None, ge=0, le=100, decimal_places=2)  # instead of an amount
     notes: str | None = Field(default=None, max_length=500)
     sale_date: date | None = None  # defaults to today in the business's timezone
     currency: str | None = Field(default=None, max_length=3)  # the receipt's currency; None = main
@@ -54,6 +55,7 @@ class SaleCreate(BaseModel):
 class SaleQuoteIn(BaseModel):
     items: list[SaleItemIn] = Field(min_length=1, max_length=100)
     discount_cents: int = Field(default=0, ge=0, le=1_000_000_000_000_000)
+    discount_percent: Decimal | None = Field(default=None, ge=0, le=100, decimal_places=2)
     currency: str | None = Field(default=None, max_length=3)
 
 
@@ -230,11 +232,14 @@ async def quote_sale(
                 line_total_cents=line_total,
             )
         )
+    discount = body.discount_cents
+    if body.discount_percent:
+        discount = percent_discount(sum(line_totals), body.discount_percent, conv.exponent(receipt))
     try:
-        validate_currency_precision(body.discount_cents, conv.exponent(receipt))
+        validate_currency_precision(discount, conv.exponent(receipt))
         totals = compute_totals(
             line_totals,
-            body.discount_cents,
+            discount,
             organization.tax_rate_bps or 0,
             conv.exponent(receipt),
         )
@@ -261,6 +266,7 @@ async def record_sale(
         payments=[SalePaymentInput(p.method, p.amount_cents, p.currency) for p in body.payments],
         customer_id=body.customer_id,
         discount_cents=body.discount_cents,
+        discount_percent=body.discount_percent,
         notes=body.notes,
         sale_date=body.sale_date,
         idempotency_key=idempotency_key,

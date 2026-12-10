@@ -1,5 +1,6 @@
 import uuid
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -29,6 +30,15 @@ from app.services.sales_calc import (
     compute_totals,
     payment_status,
 )
+
+
+def percent_discount(subtotal_cents: int, percent: Decimal, exponent: int) -> int:
+    """A percentage of the subtotal, rounded to what the currency can show (whole RWF, cents for USD)."""
+    if percent < 0 or percent > 100:
+        raise HTTPException(status_code=422, detail="The discount must be between 0% and 100%.")
+    step = 10 ** max(0, 2 - exponent)
+    raw = Decimal(subtotal_cents) * percent / Decimal(100) / step
+    return int(raw.quantize(Decimal(1), rounding=ROUND_HALF_UP)) * step
 
 
 @dataclass(frozen=True)
@@ -84,6 +94,7 @@ async def create_sale(
     payments: list[SalePaymentInput],
     customer_id: uuid.UUID | None = None,
     discount_cents: int = 0,
+    discount_percent: Decimal | None = None,
     notes: str | None = None,
     sale_date: date | None = None,
     idempotency_key: str | None = None,
@@ -160,6 +171,10 @@ async def create_sale(
     # 4. The server works out every number from the database's prices, never from the client.
     #    Prices are worked out in the receipt's currency; the books get the main-currency value.
     prices = await unit_prices(conv, {pid: products[pid] for pid in wanted}, receipt, sale_day)
+    if discount_percent:   # worked out here from the real subtotal, so it always matches the receipt
+        discount_cents = percent_discount(sum(wanted[pid] * prices[pid] for pid in wanted), discount_percent, receipt_exponent)
+        tag = f"Discount {discount_percent.normalize():f}%"
+        notes = f"{tag}. {notes}" if notes else tag
     try:
         receipt_totals = compute_totals(
             [wanted[pid] * prices[pid] for pid in wanted],

@@ -50,6 +50,8 @@ export default function NewSaleScreen() {
   const [payCurrency, setPayCurrency] = useState<string | null>(null);
   const [extraPays, setExtraPays] = useState<PayLine[]>([]);
   const [discount, setDiscount] = useState('');
+  const [discountKind, setDiscountKind] = useState<'amount' | 'percent'>('amount');
+  const pct = Math.min(100, Math.max(0, parseFloat(discount.replace(',', '.')) || 0));
   const [paidAmount, setPaidAmount] = useState('');
   const [dueChoice, setDueChoice] = useState<'terms' | '7' | '14' | '30' | 'date'>('terms');
   const [dueDate, setDueDate] = useState('');
@@ -140,7 +142,7 @@ export default function NewSaleScreen() {
   const payIn = (payCurrency ?? currency).toUpperCase();
   const inReceipt = (amount: number, from: string | null) => cur.convert(amount, (from ?? cur.main).toUpperCase(), currency);
   const subtotal = cart.reduce((sum, item) => sum + inReceipt(item.price, item.priceCurrency) * item.quantity, 0);
-  const quoteKey = `${currentBusiness?.id ?? ''}:${currency}:${JSON.stringify(cart.map(({ productId, quantity }) => [productId, quantity]))}:${discount}`;
+  const quoteKey = `${currentBusiness?.id ?? ''}:${currency}:${JSON.stringify(cart.map(({ productId, quantity }) => [productId, quantity]))}:${discountKind}:${discount}`;
   const quote = quoteState?.key === quoteKey ? quoteState.quote ?? null : null;
   const quoteError = quoteState?.key === quoteKey ? quoteState.error ?? null : null;
   const quoteLoading = Boolean(currentBusiness && cart.length > 0 && !quote && !quoteError);
@@ -152,7 +154,8 @@ export default function NewSaleScreen() {
       try {
         const result = await saleApi.quote(currentBusiness.id, {
           items: cart.map((item) => ({ product_id: item.productId, quantity: item.quantity })),
-          discount_cents: moneyToCents(discount, currencyExponent),
+          discount_cents: discountKind === 'amount' ? moneyToCents(discount, currencyExponent) : 0,
+          discount_percent: discountKind === 'percent' && pct > 0 ? Math.round(pct * 100) / 100 : null,
           currency: currency === cur.main ? null : currency,
         });
         if (active) setQuoteState({ key: quoteKey, quote: result });
@@ -167,7 +170,7 @@ export default function NewSaleScreen() {
     };
     void requestQuote();
     return () => { active = false; };
-  }, [currentBusiness, cart, discount, quoteKey, currency]);
+  }, [currentBusiness, cart, discount, discountKind, quoteKey, currency]);
 
   // Payments may be in any of the business's currencies: what's still owed, in the receipt's currency.
   const paidInReceipt = (amountText: string, code: string) => inReceipt(Number(amountText.replace(/,/g, '')) || 0, code);
@@ -209,7 +212,8 @@ export default function NewSaleScreen() {
       }
       const request = {
         customer_id: customerId || null,
-        discount_cents: quote.discount_cents,
+        discount_cents: discountKind === 'amount' ? quote.discount_cents : 0,
+        discount_percent: discountKind === 'percent' && pct > 0 ? Math.round(pct * 100) / 100 : null,
         items: cart.map((item) => ({ product_id: item.productId, quantity: item.quantity })),
         payments,
         currency: currency === cur.main ? null : currency,
@@ -306,7 +310,41 @@ export default function NewSaleScreen() {
                 <Text style={styles.summaryLabel}>Subtotal</Text>
                 <Text style={styles.summaryValue}>{formatCurrency(quote ? quote.subtotal_cents / 100 : subtotal, currency, currencyExponent)}</Text>
               </View>
-              <MoneyInput label="Discount" value={discount} onChangeText={setDiscount} decimals={currencyExponent} currency={currency} />
+              <View style={{ gap: 6 }}>
+                <View style={[styles.summaryRow, { alignItems: 'center' }]}>
+                  <Text style={styles.summaryLabel}>Discount</Text>
+                  <View style={{ flexDirection: 'row', gap: 4 }}>
+                    {([['amount', `Amount (${currency.toUpperCase()})`], ['percent', 'Percent (%)']] as const).map(([k, l]) => (
+                      <TouchableOpacity key={k} onPress={() => { setDiscountKind(k); setDiscount(''); }} accessibilityRole="button"
+                        accessibilityState={{ selected: discountKind === k }}
+                        style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, borderWidth: 1,
+                          borderColor: discountKind === k ? colors.text : colors.border, backgroundColor: discountKind === k ? colors.text : colors.surface }}>
+                        <Text style={{ fontSize: 12.5, color: discountKind === k ? '#fff' : colors.text }}>{l}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+                {discountKind === 'amount' ? (
+                  <MoneyInput label="" value={discount} onChangeText={setDiscount} decimals={currencyExponent} currency={currency} />
+                ) : (
+                  <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <TextInput value={discount} onChangeText={(v) => setDiscount(v.replace(/[^0-9.,]/g, ''))} keyboardType="decimal-pad"
+                      placeholder="0" placeholderTextColor={colors.textSecondary} accessibilityLabel="Discount percent"
+                      style={{ width: 80, borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 16, textAlign: 'right', color: colors.text, outlineStyle: 'none' } as object} />
+                    <Text style={styles.summaryLabel}>%</Text>
+                    {[5, 10, 15, 20].map((n) => (
+                      <TouchableOpacity key={n} onPress={() => setDiscount(String(n))} style={{ paddingHorizontal: 9, paddingVertical: 5, borderRadius: 999, borderWidth: 1, borderColor: colors.border }}>
+                        <Text style={{ fontSize: 12.5, color: colors.text }}>{`${n}%`}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
+                {quote && quote.discount_cents > 0 ? (
+                  <Text style={{ fontSize: 13, color: colors.textSecondary }}>
+                    {`Price ${formatCurrency(quote.subtotal_cents / 100, currency, currencyExponent)} − discount ${formatCurrency(quote.discount_cents / 100, currency, currencyExponent)}${discountKind === 'percent' ? ` (${pct}%)` : ''}`}
+                  </Text>
+                ) : null}
+              </View>
               <View style={styles.summaryRow}>
                 <Text style={styles.summaryLabel}>Tax (business settings)</Text>
                 <Text style={styles.summaryValue}>{quote ? formatCurrency(quote.tax_cents / 100, currency, currencyExponent) : '—'}</Text>
@@ -445,7 +483,7 @@ const styles = StyleSheet.create({
   content: { padding: spacing.xl, gap: spacing.lg } as any,
   header: { marginBottom: spacing.sm } as any,
   pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
-  pageSubtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 } as any,
+  pageSubtitle: { fontWeight: fontWeights.semibold, fontSize: fontSizes.md, color: colors.text, marginTop: 4 } as any,
   errorBox: { backgroundColor: colors.dangerBg, borderRadius: 8, padding: spacing.md } as any,
   errorText: { color: colors.danger, fontSize: fontSizes.sm } as any,
   mainRow: { flexDirection: 'row', gap: spacing.lg, flexWrap: 'wrap', alignItems: 'flex-start' } as any,
