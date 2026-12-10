@@ -37,7 +37,10 @@ export interface PendingList {
 }
 export interface ReceiveResult { orders_received: string[]; problems: string[]; items_complete: number; units_still_pending: number }
 export interface AlertSettings {
-  email_enabled: boolean; emails: string[]; suggested_email: string | null; email_ready: boolean; last_sent_on: string | null;
+  email_enabled: boolean; emails: string[]; sms_enabled: boolean; phones: string[];
+  sends_to_emails: string[]; sends_to_phones: string[];
+  suggested_email: string | null; email_ready: boolean; sms_ready: boolean; last_sent_on: string | null;
+  recent: { kind: 'low' | 'due' | 'overdue'; what: string | null; email: string; sms: string; when: string }[];
 }
 export interface StockNotification { kind: 'due_today' | 'overdue' | 'out' | 'low'; title: string; detail: string; item_id?: string }
 
@@ -78,10 +81,10 @@ export const stockApi = {
   alertSettings(org: string): Promise<AlertSettings> {
     return backendRequest('/stock/alert-settings', { organizationId: org, fresh: true });
   },
-  saveAlertSettings(org: string, body: { email_enabled: boolean; emails: string[] }): Promise<AlertSettings> {
+  saveAlertSettings(org: string, body: { email_enabled: boolean; emails: string[]; sms_enabled: boolean; phones: string[] }): Promise<AlertSettings> {
     return backendRequest('/stock/alert-settings', { method: 'PUT', organizationId: org, body });
   },
-  testEmail(org: string): Promise<{ sent: boolean }> {
+  testEmail(org: string): Promise<{ sent: boolean; email: string; sms: string }> {
     return backendRequest('/stock/alert-settings/test', { method: 'POST', organizationId: org });
   },
   adjust(org: string, body: { product_id: string; reason: 'count_correction' | 'damaged' | 'expired' | 'lost' | 'found';

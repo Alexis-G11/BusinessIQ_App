@@ -53,7 +53,8 @@ def build_checks(f: Facts) -> dict:
 
     # 1. Products
     if f.product_count == 0:
-        checks.append(_check("products", "fix", "Add your products",
+        # A first step, not a mistake in the records: shown in the guide, not counted as "to fix".
+        checks.append(_check("products", "info", "First step: add your products",
                              "Nothing can be counted until your products are in. Add them one by one or upload your price list.",
                              "Add products", "/(app)/products/new"))
     else:
@@ -116,7 +117,7 @@ def build_checks(f: Facts) -> dict:
         quiet = len(open_recent) >= QUIET_DAYS and all(hist[i] == 0 for i in open_recent[:QUIET_DAYS])
 
     if f.sale_count == 0:
-        checks.append(_check("sales", "fix", "No sales recorded yet",
+        checks.append(_check("sales", "info", "Next step: record your first sale",
                              "Record every sale, or the day's totals, every day you open. Nothing else works without this.",
                              "Record sales", "/(app)/sales/daily"))
     elif quiet:

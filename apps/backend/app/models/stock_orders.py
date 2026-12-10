@@ -67,7 +67,30 @@ class StockAlertSettings(Base):
 
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"),
                                                        primary_key=True)
-    email_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    email_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     emails: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False, default=list)
+    sms_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    phones: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False, default=list)
     last_sent_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class StockAlertLog(Base):
+    """One row per alert event, so the same low stock or late delivery is never sent twice."""
+    __tablename__ = "stock_alert_log"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "kind", "ref_id", "event_key", name="uq_stock_alert_log_event"),
+        CheckConstraint("kind in ('low','due','overdue')", name="ck_stock_alert_log_kind"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(12))
+    ref_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    event_key: Mapped[str] = mapped_column(String(40))
+    email_status: Mapped[str] = mapped_column(String(16), default="skipped")
+    sms_status: Mapped[str] = mapped_column(String(16), default="skipped")
+    attempts: Mapped[int] = mapped_column(Integer, default=1)
+    detail: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

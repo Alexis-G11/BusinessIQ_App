@@ -54,7 +54,7 @@ def test_data_check_names_the_problems():
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t", timeout=60) as c:
                 r = (await c.get("/api/v1/analytics/data-check", headers=H)).json()
                 fix = {x["key"] for x in r["checks"] if x["status"] == "fix"}
-                assert {"products", "sales"} <= fix, r
+                assert {"products", "sales"} <= {c["key"] for c in r["checks"] if c["status"] == "info"}, r
 
                 await c.post("/api/v1/products", json={"name": "Rice 25kg", "selling_price_cents": 2500, "cost_price_cents": 2000, "initial_stock": 20}, headers=K())
                 soap = (await c.post("/api/v1/products", json={"name": "Soap", "selling_price_cents": 300, "initial_stock": 1}, headers=K())).json()

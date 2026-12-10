@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     email_from: str | None = None                 # e.g. alerts@yourdomain.com, or the Gmail you verified in Brevo
     email_from_name: str = "BusinessIQ"
     cron_secret: str | None = None                # the daily alert run must send this (X-Cron-Secret)
+    sms_provider: str | None = None               # africastalking | twilio (empty: no SMS)
+    sms_api_key: str | None = None
+    sms_username: str | None = None               # Africa's Talking username, or Twilio Account SID
+    sms_from: str | None = None                   # optional sender ID / Twilio number
     app_url: str = "https://businessiqapp-frontend.vercel.app"
 
     @property

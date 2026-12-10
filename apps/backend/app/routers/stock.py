@@ -13,13 +13,14 @@ from app.config import settings
 from app.database import get_db
 from app.models.organization import Organization
 from app.models.product import Product
-from app.models.stock_orders import StockAlertSettings, StockOrder
+from app.models.stock_orders import StockAlertLog, StockAlertSettings, StockOrder
 from app.permissions import OrgContext, require_permission
 from app.routers.analytics import business_today
 from app.services import stock_notify
 from app.services import stock_orders as so
 from app.services.audit import record_audit_event
-from app.services.email_sender import EmailError
+from app.services.email_sender import EmailError  # noqa: F401
+from app.services.sms_sender import clean_phone, sms_ready
 
 router = APIRouter(prefix="/api/v1/stock", tags=["stock"])
 cron_router = APIRouter(prefix="/api/v1/stock", tags=["stock"])
@@ -238,14 +239,25 @@ async def match_products(
 # ---------------------------------------------------------------- alert emails
 
 class AlertSettingsIn(BaseModel):
-    email_enabled: bool
+    email_enabled: bool = True
     emails: list[str] = Field(default_factory=list, max_length=5)
+    sms_enabled: bool = True
+    phones: list[str] = Field(default_factory=list, max_length=3)
 
 
 async def _settings_out(db: AsyncSession, ctx: OrgContext, s: StockAlertSettings | None) -> dict:
-    return {"email_enabled": bool(s and s.email_enabled), "emails": list(s.emails) if s else [],
+    org = await db.get(Organization, ctx.organization_id)
+    emails, phones = await stock_notify.recipients(db, org, s)
+    recent = (await db.execute(select(StockAlertLog).where(StockAlertLog.organization_id == ctx.organization_id)
+                               .order_by(StockAlertLog.updated_at.desc()).limit(8))).scalars().all()
+    return {"email_enabled": s.email_enabled if s else True, "emails": list(s.emails) if s else [],
+            "sms_enabled": s.sms_enabled if s else True, "phones": list(s.phones) if s else [],
+            "sends_to_emails": emails, "sends_to_phones": phones,
             "suggested_email": getattr(ctx.user, "email", None), "email_ready": settings.email_enabled,
-            "last_sent_on": s.last_sent_on.isoformat() if s and s.last_sent_on else None}
+            "sms_ready": sms_ready(),
+            "last_sent_on": s.last_sent_on.isoformat() if s and s.last_sent_on else None,
+            "recent": [{"kind": r.kind, "what": r.detail, "email": r.email_status, "sms": r.sms_status,
+                        "when": r.updated_at.isoformat()} for r in recent]}
 
 
 @router.get("/alert-settings")
@@ -266,18 +278,22 @@ async def put_alert_settings(
     bad = [e for e in emails if not EMAIL.match(e)]
     if bad:
         raise HTTPException(422, f"This email doesn't look right: {bad[0]}")
-    if body.email_enabled and not emails:
-        raise HTTPException(422, "Add at least one email address.")
+    phones = list(dict.fromkeys(p for p in (clean_phone(x) for x in body.phones) if p))
+    if len(phones) != len([x for x in body.phones if x.strip()]):
+        raise HTTPException(422, "A phone number doesn't look right. Write it with the country code, e.g. +250 788 123 456.")
     s = await db.get(StockAlertSettings, ctx.organization_id)
     if s is None:
-        s = StockAlertSettings(organization_id=ctx.organization_id, emails=[])
+        s = StockAlertSettings(organization_id=ctx.organization_id, emails=[], phones=[])
         db.add(s)
     s.email_enabled = body.email_enabled
     s.emails = emails
+    s.sms_enabled = body.sms_enabled
+    s.phones = phones
     s.updated_at = datetime.utcnow()
     record_audit_event(db, organization_id=ctx.organization_id, actor_user_id=ctx.user.id,
                        action="stock_alerts.settings", target_type="organization", target_id=ctx.organization_id,
-                       details={"email_enabled": body.email_enabled, "emails": len(emails)})
+                       details={"email_enabled": body.email_enabled, "emails": len(emails),
+                                "sms_enabled": body.sms_enabled, "phones": len(phones)})
     await db.commit()
     return await _settings_out(db, ctx, s)
 
@@ -289,13 +305,12 @@ async def test_alert_email(
 ):
     """Send today's alert email now (or a short "it works" email when nothing needs attention)."""
     org = await db.get(Organization, ctx.organization_id)
-    try:
-        status = await stock_notify.send_for_org(db, org, force=True)
-    except EmailError as exc:
-        raise HTTPException(503, str(exc)) from exc
-    if status == "no_email":
-        raise HTTPException(422, "Save at least one email address first.")
-    return {"sent": status == "sent"}
+    r = await stock_notify.check_org(db, org, force=True)
+    if r["status"] == "no_channel":
+        raise HTTPException(422, "There is no email address or phone number to send to, or sending isn't set up yet.")
+    if r["status"] == "failed":
+        raise HTTPException(503, "The message could not be sent. Try again in a few minutes.")
+    return {"sent": True, "email": r["email"], "sms": r["sms"]}
 
 
 @cron_router.post("/alerts/run")
@@ -303,7 +318,7 @@ async def run_alerts(
     x_cron_secret: str | None = Header(default=None, alias="X-Cron-Secret"),
     db: AsyncSession = Depends(get_db),
 ):
-    """Called once a day by the scheduled GitHub Action. Each business gets at most one email a day."""
+    """Called every hour by the scheduled GitHub Action. Each alert event is sent only once."""
     import hmac
 
     if not settings.cron_secret or not x_cron_secret or not hmac.compare_digest(settings.cron_secret, x_cron_secret):

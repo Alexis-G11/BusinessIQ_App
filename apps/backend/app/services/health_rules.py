@@ -24,6 +24,9 @@ LABEL = {
 }
 
 
+QUIET_SALE_DAYS = 7  # days with no sale before profit and sales stop being judged
+
+
 def pct(part: float, whole: float) -> float | None:
     return None if not whole else round(part / whole * 100, 1)
 
@@ -75,6 +78,8 @@ class Period:
     expenses: float         # operating expenses
     other: float            # other income minus other expenses
     active_days: int        # days with any sales or expenses recorded
+    days_since_sale: int | None = None   # None: no sale ever; 0: a sale today
+    window: str = ""        # the dates the figures cover, e.g. "11 Nov to 10 Dec 2026"
 
     @property
     def gross(self) -> float:
@@ -105,6 +110,16 @@ def profitability(cur: Period, prev: Period, longer: Period, contributors: list[
     f.rule = ("A loss over the last 30 days is Critical. Otherwise we compare your last 30 days with the 30 days before "
               "and with your target if you set one. No fixed percentage is used for every business: a good margin for a "
               "supermarket is different from a restaurant's. Margins are worked out from totals, not averaged by day.")
+    if cur.days_since_sale is None or cur.days_since_sale >= QUIET_SALE_DAYS:
+        # Never judge today's profit from an old margin: a week with no sales means we cannot tell.
+        f.headline = "No recent sales have been recorded. Profit cannot be judged for this period."
+        f.why = ["No sale has ever been recorded." if cur.days_since_sale is None else
+                 f"The last sale was recorded {cur.days_since_sale} days ago. If the shop was open, sales are missing; "
+                 "if it was closed, there was no profit to judge."]
+        if cur.window:
+            f.why.append(f"Period checked: {cur.window}.")
+        f.actions = ["If you sold on these days, enter the sales (or the day's totals) with the right dates."]
+        return f
     if cur.revenue <= 0 or cur.active_days < 7:
         f.headline = "Not enough sales recorded in the last 30 days to judge profit."
         f.why = [f"BusinessIQ found {cur.active_days} day(s) with records in the last 30 days. At least 7 are needed."]
@@ -112,6 +127,7 @@ def profitability(cur: Period, prev: Period, longer: Period, contributors: list[
         return f
     nm, gm = cur.net_margin, cur.gross_margin
     f.facts = [
+        {"label": "Period checked", "value": cur.window or "Last 30 days", "note": "last sale today" if not cur.days_since_sale else f"last sale {cur.days_since_sale} day(s) ago"},
         {"label": "Sales (last 30 days)", "value": money(cur.revenue)},
         {"label": "Gross profit", "value": money(cur.gross), "note": f"{fmt_pct(gm)} of sales"},
         {"label": "Running costs", "value": money(cur.expenses)},
@@ -264,10 +280,16 @@ def cash_position(c: CashFacts, buffer_days: int, money) -> Finding:
 # ---------------------------------------------------------------- sales
 
 def sales_performance(cur_rev: float, prev_rev: float, cur_n: int, prev_n: int, weekly: list[float],
-                      returns: float, discounts: float, gross_sales: float, history_days: int, money) -> Finding:
+                      returns: float, discounts: float, gross_sales: float, history_days: int, money,
+                      days_since_sale: int | None = None) -> Finding:
     f = Finding("sales", "Sales", "insufficient", "", ask="How are my sales doing, and which products drive them?")
     f.rule = ("We compare your last 30 days with the 30 days before. Improving: more than 5% higher. Declining: more than "
               "5% lower. Stable: in between. Up and down: weekly sales swing a lot (more than half of the average week).")
+    if days_since_sale is not None and days_since_sale >= QUIET_SALE_DAYS and cur_n:
+        f.headline = f"No sales recorded in the last {days_since_sale} days."
+        f.why = ["If the shop was open, sales are missing and the trend below would be wrong. If it was closed, that explains it."]
+        f.actions = ["Enter any missing sales or day totals with the right dates."]
+        return f
     if history_days < 14 or cur_n == 0:
         f.headline = "Not enough sales history to see a trend."
         f.why = [f"BusinessIQ has {history_days} day(s) of sales. At least 14 are needed."]

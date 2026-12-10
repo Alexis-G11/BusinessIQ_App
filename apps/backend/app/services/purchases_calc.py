@@ -28,8 +28,12 @@ def weighted_average_cost(
     received_quantity: int,
     received_cost_cents: int,
 ) -> int:
-    """Return weighted-average unit cost, rounded to the nearest cent (ties up)."""
-    if old_quantity < 0 or old_cost_cents < 0 or received_quantity <= 0 or received_cost_cents < 0:
+    """Return weighted-average unit cost, rounded to the nearest cent (ties up).
+
+    Stock below zero (sold before it was counted in) has no units left to average with, so it counts as 0:
+    the new cost is then simply the cost of what arrived."""
+    old_quantity = max(0, old_quantity)
+    if old_cost_cents < 0 or received_quantity <= 0 or received_cost_cents < 0:
         raise PurchaseError("The inventory cost is not valid")
     denominator = old_quantity + received_quantity
     numerator = old_quantity * old_cost_cents + received_cost_cents

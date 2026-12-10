@@ -117,54 +117,93 @@ export function RunningLow({ org, canOrder }: { org: string; canOrder: boolean }
 
 function EmailAlerts({ org }: { org: string }) {
   const [s, setS] = useState<AlertSettings | null>(null);
-  const [on, setOn] = useState(false);
   const [emails, setEmails] = useState('');
+  const [phones, setPhones] = useState('');
+  const [editing, setEditing] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState<'save' | 'test' | null>(null);
 
-  useEffect(() => {
-    stockApi.alertSettings(org).then((r) => {
-      setS(r); setOn(r.email_enabled);
-      setEmails((r.emails.length ? r.emails : r.suggested_email ? [r.suggested_email] : []).join(', '));
-    }).catch(() => undefined);
-  }, [org]);
+  const fill = (r: AlertSettings) => {
+    setS(r);
+    setEmails((r.emails.length ? r.emails : r.sends_to_emails).join(', '));
+    setPhones((r.phones.length ? r.phones : r.sends_to_phones).join(', '));
+  };
+  useEffect(() => { stockApi.alertSettings(org).then(fill).catch(() => undefined); }, [org]);
 
-  const list = () => emails.split(/[,;\s]+/).map((e) => e.trim()).filter(Boolean);
-  const save = async (enabled = on) => {
+  const split = (t: string, re: RegExp) => t.split(re).map((e) => e.trim()).filter(Boolean);
+  const body = (over: Partial<{ email_enabled: boolean; sms_enabled: boolean }> = {}) => ({
+    email_enabled: over.email_enabled ?? s!.email_enabled, sms_enabled: over.sms_enabled ?? s!.sms_enabled,
+    emails: split(emails, /[,;\s]+/), phones: split(phones, /[,;]+/),
+  });
+  const save = async (over: Partial<{ email_enabled: boolean; sms_enabled: boolean }> = {}) => {
     setBusy('save'); setMsg(null);
-    try {
-      const r = await stockApi.saveAlertSettings(org, { email_enabled: enabled, emails: list() });
-      setS(r); setOn(r.email_enabled);
-      setMsg({ ok: true, text: r.email_enabled ? 'Saved. You will get an email each morning when something needs you.' : 'Saved. Emails are off.' });
-    } catch (e) { setMsg({ ok: false, text: e instanceof Error ? e.message : 'Could not save.' }); }
+    try { fill(await stockApi.saveAlertSettings(org, body(over))); setEditing(false); setMsg({ ok: true, text: 'Saved.' }); }
+    catch (e) { setMsg({ ok: false, text: e instanceof Error ? e.message : 'Could not save.' }); }
     finally { setBusy(null); }
   };
   const test = async () => {
     setBusy('test'); setMsg(null);
     try {
-      await stockApi.saveAlertSettings(org, { email_enabled: on, emails: list() });
-      await stockApi.testEmail(org);
-      setMsg({ ok: true, text: `Sent to ${list().join(', ')}. Check the inbox (and spam) in a minute.` });
+      if (editing) fill(await stockApi.saveAlertSettings(org, body()));
+      const r = await stockApi.testEmail(org);
+      const ways = [r.email === 'sent' ? 'an email' : null, r.sms === 'sent' ? 'a text message' : null].filter(Boolean).join(' and ');
+      setMsg({ ok: true, text: `Sent ${ways || 'a test'}. Check your inbox (and spam) or phone in a minute.` });
     } catch (e) { setMsg({ ok: false, text: e instanceof Error ? e.message : 'Could not send.' }); }
     finally { setBusy(null); }
   };
   if (!s) return null;
+  const to = [...(s.email_enabled ? s.sends_to_emails : []), ...(s.sms_enabled ? s.sends_to_phones : [])];
   return (
     <Card padding="lg" style={{ gap: spacing.sm }}>
       <View style={styles.emailHead}>
         <Mail size={20} color={colors.primary} />
-        <Text style={[styles.big, { flex: 1 }]}>Email me every morning</Text>
-        <Switch value={on} onValueChange={(v) => { setOn(v); void save(v); }} accessibilityLabel="Email alerts" />
+        <Text style={[styles.big, { flex: 1 }]}>Alerts are automatic</Text>
       </View>
-      <Text style={styles.small}>One short email at 8 in the morning, only on days when something is out, running low, arriving or late.</Text>
-      <TextInput value={emails} onChangeText={setEmails} placeholder="you@example.com" autoCapitalize="none" keyboardType="email-address"
-        style={styles.emailInput} placeholderTextColor={colors.textSecondary} accessibilityLabel="Email addresses" />
-      <Text style={styles.small}>Up to 5 emails, with commas between them.</Text>
-      {!s.email_ready ? <Text style={[styles.small, { color: colors.warning }]}>Sending email isn't switched on for BusinessIQ yet. Your choice is saved and starts as soon as it is.</Text> : null}
+      <Text style={styles.small}>
+        As soon as a product runs low, or a delivery is due or late, BusinessIQ tells you once by email and text message.
+        You don't need to switch anything on.
+      </Text>
+      <Text style={styles.summary}>{to.length ? `Sent to: ${to.join(', ')}` : 'No email or phone yet. Add one below.'}</Text>
+      {editing || !to.length ? (
+        <>
+          <Text style={styles.small}>Emails (up to 5, with commas between them)</Text>
+          <TextInput value={emails} onChangeText={setEmails} placeholder="you@example.com" autoCapitalize="none" keyboardType="email-address"
+            style={styles.emailInput} placeholderTextColor={colors.textSecondary} accessibilityLabel="Email addresses" />
+          <Text style={styles.small}>Phone numbers for text messages (up to 3, with the country code)</Text>
+          <TextInput value={phones} onChangeText={setPhones} placeholder="+250 788 123 456" keyboardType="phone-pad"
+            style={styles.emailInput} placeholderTextColor={colors.textSecondary} accessibilityLabel="Phone numbers" />
+        </>
+      ) : null}
+      <View style={styles.emailHead}>
+        <Text style={[styles.small, { flex: 1 }]}>Email</Text>
+        <Switch value={s.email_enabled} onValueChange={(v) => save({ email_enabled: v })} accessibilityLabel="Email alerts" />
+        <Text style={[styles.small, { flex: 1, textAlign: 'right' }]}>Text message</Text>
+        <Switch value={s.sms_enabled} onValueChange={(v) => save({ sms_enabled: v })} accessibilityLabel="Text message alerts" />
+      </View>
+      {!s.email_ready || !s.sms_ready ? (
+        <Text style={[styles.small, { color: colors.warning }]}>
+          {!s.email_ready && !s.sms_ready ? 'Sending emails and texts' : !s.email_ready ? 'Sending emails' : 'Sending text messages'} isn't set up
+          for BusinessIQ yet. Your alerts start as soon as it is.
+        </Text>
+      ) : null}
+      {s.recent.length ? (
+        <View style={{ gap: 2 }}>
+          <Text style={styles.small}>Last alerts sent</Text>
+          {s.recent.slice(0, 4).map((r, i) => (
+            <Text key={i} style={styles.small}>
+              {`${r.what ?? ''}: ${r.kind === 'low' ? 'running low' : r.kind === 'due' ? 'delivery due' : 'delivery late'} · `}
+              {[r.email === 'sent' ? 'email sent' : r.email === 'failed' ? 'email failed' : null,
+                r.sms === 'sent' ? 'text sent' : r.sms === 'failed' ? 'text failed' : null].filter(Boolean).join(', ') || 'not sent'}
+            </Text>
+          ))}
+        </View>
+      ) : null}
       {msg ? <Text style={[styles.small, { color: msg.ok ? colors.success : colors.danger }]}>{msg.text}</Text> : null}
       <View style={styles.bar}>
-        <Button label="Save" onPress={() => save()} loading={busy === 'save'} variant="outline" />
-        <Button label="Send me a test email" onPress={test} loading={busy === 'test'} variant="ghost" disabled={!s.email_ready || !list().length} />
+        {editing || !to.length
+          ? <Button label="Save" onPress={() => save()} loading={busy === 'save'} variant="outline" />
+          : <Button label="Change who gets alerts" onPress={() => setEditing(true)} variant="outline" />}
+        <Button label="Send a test now" onPress={test} loading={busy === 'test'} variant="ghost" disabled={(!s.email_ready && !s.sms_ready)} />
       </View>
     </Card>
   );

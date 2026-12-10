@@ -4,7 +4,7 @@ money = lambda v: f"RWF {v:,.0f}"
 
 
 def P(rev, cogs, exp, days=30, other=0):
-    return R.Period(rev, cogs, exp, other, days)
+    return R.Period(rev, cogs, exp, other, days, days_since_sale=0 if days else None)
 
 
 def test_spending_more_than_earning_is_never_good():
@@ -99,3 +99,13 @@ def test_debts_and_stock():
     assert R.inventory(10, [], 0, 0, 2, 0, 0, 100, 50, money).status == "weak"
     assert R.inventory(10, [], 0, 0, 0, 0, 0, 100, 50, money).status == "good"
     assert R.days_text(6587) == "more than a year" and R.days_text(90) == "about 3 months"
+
+
+def test_a_week_without_sales_never_shows_an_old_margin_as_good():
+    money = lambda v: f"RWF {v:,.0f}"
+    cur = R.Period(1_000_000, 600_000, 198_000, 0, 20, days_since_sale=7, window="11 Nov to 10 Dec 2026")
+    f = R.profitability(cur, cur, cur, [], None, None, money)
+    assert f.status == "insufficient"
+    assert "No recent sales" in f.headline and any("7 days ago" in w for w in f.why)
+    s = R.sales_performance(1_000_000, 900_000, 50, 40, [1.0] * 8, 0, 0, 1_000_000, 60, money, days_since_sale=7)
+    assert s.status == "insufficient"

@@ -16,6 +16,7 @@ from app.models.product import Product
 from app.models.sales import Sale
 from app.permissions import OrgContext, require_permission
 from app.security import check_user_limit
+from app.services import stock_notify
 from app.services.sales_import import MAX_LINES, import_sales_batch
 from app.money import validate_currency_precision
 from app.services.currency import Converter
@@ -266,6 +267,7 @@ async def record_sale(
     )
     if not created:
         response.status_code = 200  # an earlier identical request: here is the original sale
+    stock_notify.check_soon(ctx.organization_id)  # a sale may have just run something low
     return await _sale_out(db, ctx.organization_id, sale.id)
 
 
@@ -391,6 +393,7 @@ async def import_sales(
         default_method=body.default_payment_method,
         default_currency=body.currency,
     )
+    stock_notify.check_soon(ctx.organization_id)
     return SalesImportOut(
         receipts_created=result.receipts_created,
         receipts_already_imported=result.receipts_already_imported,

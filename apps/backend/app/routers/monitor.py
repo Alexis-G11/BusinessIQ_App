@@ -129,7 +129,7 @@ async def pilot_overview(
     for o in orgs:
         try:
             check = await gather_data_check(db, o.id)
-            fixes = [c["title"] for c in check["checks"] if c["status"] == "fix"]
+            fixes = [c["title"] for c in check["checks"] if c["status"] == "fix" or (c["status"] == "info" and c["key"] in ("products", "sales"))]
             days = check["readiness"]["recorded_days"]
         except Exception:  # noqa: BLE001 - one shop's bad data must not hide the others
             await db.rollback()

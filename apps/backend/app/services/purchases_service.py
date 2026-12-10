@@ -166,8 +166,9 @@ async def create_purchase(
         if not product.is_active:
             raise HTTPException(status_code=409, detail=f"'{product.name}' is archived and cannot be purchased")
         stock = product.stock_quantity or 0
-        if stock < 0 or stock + quantity > 9_000_000_000_000_000:
-            raise HTTPException(status_code=409, detail=f"Stock cannot be increased for '{product.name}'")
+        # Stock below zero (items sold before they were counted in) must still be fixable by receiving.
+        if stock + quantity > 9_000_000_000_000_000:
+            raise HTTPException(status_code=409, detail=f"The number for '{product.name}' is too large. Check the quantity.")
 
     await db.execute(
         text("select pg_advisory_xact_lock(hashtextextended(:key, 0))"),

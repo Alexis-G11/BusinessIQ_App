@@ -87,7 +87,7 @@ def test_pilot_monitor():
                 assert a["status"] == "active" and a["products"] == 1 and a["members"] == 1
                 assert a["errors_last_7_days"] >= 5
                 assert b["status"] == "not started"
-                assert any("No sales recorded" in t for t in a["to_fix"])
+                assert any("first sale" in t for t in a["to_fix"])
                 assert any(p["shop"] == "Monitor Shop A" and p["kind"] == "RuntimeError" for p in d["problems"])
         finally:
             settings.platform_admin_emails = old_admins

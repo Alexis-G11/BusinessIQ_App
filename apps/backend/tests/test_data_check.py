@@ -23,7 +23,7 @@ def keys(r, status):
 
 def test_new_shop_is_told_to_add_products_and_sales():
     r = build_checks(Facts(today=TODAY, revenue_by_day={}, product_count=0))
-    assert {"products", "sales"} <= keys(r, "fix")
+    assert {"products", "sales"} <= keys(r, "info") and r["to_fix"] == 0
     assert r["readiness"]["forecast_ready"] is False
     assert r["readiness"]["forecast_needs"] == 14
 

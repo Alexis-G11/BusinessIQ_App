@@ -241,6 +241,16 @@ async def assess(db: AsyncSession, org: Organization, as_of: date, today: date) 
     act_prev = await _active_days(db, org.id, as_of - timedelta(days=59), as_of - timedelta(days=30))
     act_long = await _active_days(db, org.id, as_of - timedelta(days=89), as_of)
     cur, prev, longer = _period(pl, 0, act_cur), _period(pl, 1, act_prev), _period(pl, 2, act_long)
+    # Last day money from sales reached the books: covers single sales and day totals alike.
+    last_sale = await db.scalar(
+        select(func.max(JournalEntry.entry_date))
+        .select_from(JournalEntry).join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
+        .join(Account, Account.id == JournalLine.account_id)
+        .where(JournalEntry.organization_id == org.id, JournalEntry.status == "posted", JournalEntry.entry_date <= as_of,
+               Account.account_type == "revenue", JournalLine.credit > 0))
+    cur.days_since_sale = (as_of - last_sale).days if last_sale else None
+    start = as_of - timedelta(days=29)
+    cur.window = f"{start.day} {start:%b} to {as_of.day} {as_of:%b %Y}"
     contributors = [(name.removesuffix(" Expense"), _f(c), _f(p)) for _code, name, kind, c, p, _l in pl
                     if kind in ("expense", "other_expense")]
     returns = sum(_f(c) for code, _n, kind, c, _p, _l in pl if kind == "revenue" and Decimal(c or 0) > 0)
@@ -258,7 +268,8 @@ async def assess(db: AsyncSession, org: Organization, as_of: date, today: date) 
                                     cash["out_30"], cash["in_30"], cash["out_prev"], cash["in_prev"], cash["net_90"],
                                     cash["days"]), int(t.cash_buffer_days), money),
         R.sales_performance(cur.revenue, prev.revenue, sales["n"], sales["n_prev"], sales["weekly"], returns,
-                            sales["discounts"], gross_sales, sales["history"], money),
+                            sales["discounts"], gross_sales, sales["history"], money,
+                            cur.days_since_sale),
         R.debts(ar["total"], ar["overdue"], ar["aging"], ap["total"], ap["overdue"], ap["due_7"], cash["cash"],
                 ar["collected_30"], ar["invoiced_30"], ar["oldest"], money),
         R.inventory(stock["active"], stock["out_selling"], stock["out"], stock["low"], stock["negative"],

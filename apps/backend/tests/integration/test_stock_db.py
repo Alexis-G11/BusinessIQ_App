@@ -180,16 +180,18 @@ def test_pending_arrivals_and_alerts(monkeypatch):
                     sent.append((to, subject, html, text))
                 monkeypatch.setattr(stock_notify, "send_email", fake_send)
                 monkeypatch.setattr(settings, "cron_secret", "s3cret")
+                monkeypatch.setattr(type(settings), "email_enabled", property(lambda self: True))
                 assert (await c.post("/api/v1/stock/alerts/run", headers={"X-Cron-Secret": "nope"})).status_code == 403
                 r = await c.post("/api/v1/stock/alerts/run", headers={"X-Cron-Secret": "s3cret"})
                 assert r.json().get("sent", 0) >= 1, r.text
-                mine = [s for s in sent if s[0] == ["owner@example.com"]]
-                assert len(mine) == 1
+                # A sale earlier may already have sent the low-stock event; the run sends what is new.
+                mine = [s for s in sent if s[0] == ["owner@example.com"] and "arriving today" in s[1]]
+                assert len(mine) == 1, [s[1] for s in sent]
                 to, subject, html, text = mine[0]
                 assert subject.startswith("Kimironko Shop: ") and "arriving today" in subject
                 assert "Soap bar" in html and "Expected to arrive today" in html and "/stock?tab=buy&when=today" in html
                 r = await c.post("/api/v1/stock/alerts/run", headers={"X-Cron-Secret": "s3cret"})
-                assert len([s for s in sent if s[0] == ["owner@example.com"]]) == 1  # once a day
+                assert len([s for s in sent if s[0] == ["owner@example.com"] and "arriving today" in s[1]]) == 1  # each event is sent once
                 r = await c.post("/api/v1/stock/alert-settings/test", headers=H)
                 assert r.json()["sent"] is True and len(sent) >= 2
 
