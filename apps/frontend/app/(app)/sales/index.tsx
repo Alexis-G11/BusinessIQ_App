@@ -19,12 +19,14 @@ import { SearchPicker } from '@/components/ui/SearchPicker';
 import { RangeBar } from '@/components/finance/RangeBar';
 import { EmptyState } from '@/components/ui/States';
 import { PageTabs, SALES_TABS } from '@/components/nav/PageTabs';
+import { itemsText } from '@/lib/saleText';
 import { useLayout } from '@/hooks/useLayout';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme';
 
 interface Row {
   id: string; reference: string | null; sale_date: string; status: string; customer_name: string | null;
   total_cents: number; amount_paid_cents: number; balance_cents: number; payment_status: string;
+  items?: { name: string; quantity: number }[];
 }
 const METHODS: [string, string][] = [['', 'Any payment'], ['cash', 'Cash'], ['mobile_money', 'Mobile money'], ['card', 'Card'], ['bank', 'Bank'], ['credit', 'On credit']];
 const STATUSES: [string, string][] = [['', 'Any'], ['paid', 'Paid'], ['partial', 'Part paid'], ['unpaid', 'Not paid'], ['refunded', 'Returned'], ['voided', 'Cancelled']];
@@ -150,8 +152,9 @@ export default function SalesHistoryScreen() {
             return (
               <Pressable key={s.id} onPress={() => router.push(`/(app)/sales/${s.id}` as never)}
                 style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.surfaceAlt }]}>
-                <View style={{ flex: 1, minWidth: 160 }}>
+                <View style={{ flex: 1, minWidth: 200 }}>
                   <Text style={styles.name} numberOfLines={1}>{s.customer_name ?? 'Walk-in customer'}</Text>
+                  {s.items?.length ? <Text style={styles.items} numberOfLines={2}>{itemsText(s.items)}</Text> : null}
                   <Text style={styles.small}>{[s.sale_date, s.reference].filter(Boolean).join(' · ')}</Text>
                 </View>
                 <View style={{ alignItems: 'flex-end', gap: 3 }}>
@@ -185,7 +188,7 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.xl, gap: spacing.md, paddingBottom: 60 } as object,
   title: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text },
-  sub: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 },
+  sub: { fontWeight: fontWeights.semibold, fontSize: fontSizes.md, color: colors.text, marginTop: 4 },
   search: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 12, minHeight: 48 },
   searchInput: { flex: 1, fontSize: 15, color: colors.text, outlineStyle: 'none' } as object,
   filters: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, alignItems: 'flex-end' },
@@ -199,5 +202,6 @@ const styles = StyleSheet.create({
   name: { fontSize: 15, fontWeight: fontWeights.semibold, color: colors.text },
   amount: { fontSize: 15, fontWeight: fontWeights.bold, color: colors.text },
   small: { fontSize: 12.5, color: colors.textSecondary },
+  items: { fontSize: 13.5, color: colors.text, marginVertical: 2 },
   cell: { fontSize: 14, color: colors.text },
 });

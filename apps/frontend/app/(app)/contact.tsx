@@ -16,8 +16,9 @@ import { Button } from '@/components/ui/Button';
 import { StatementModal } from '@/components/finance/OwedScreen';
 import { CONTACT_STATUS, type ContactRow } from '@/components/contacts/ContactList';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme';
+import { itemsText } from '@/lib/saleText';
 
-interface Doc { id: string; reference: string | null; date: string; total: number; paid: number; owed: number; due: string | null; status: string }
+interface Doc { id: string; reference: string | null; date: string; total: number; paid: number; owed: number; due: string | null; status: string; what?: string }
 interface Pay { id: string; method: string; amount_cents: number; payment_date: string }
 
 export default function ContactScreen() {
@@ -49,9 +50,9 @@ export default function ContactScreen() {
       setBal(b.items.find((x) => x.id === id) ?? null);
       if (customer) {
         const s = await backendRequest<{ id: string; reference: string | null; sale_date: string; total_cents: number; amount_paid_cents: number;
-          balance_cents: number; status: string }[]>(`/sales?customer_id=${id}&limit=200`, o);
+          balance_cents: number; status: string; items?: { name: string; quantity: number }[] }[]>(`/sales?customer_id=${id}&limit=200`, o);
         setDocs(s.map((x) => ({ id: x.id, reference: x.reference, date: x.sale_date, total: x.total_cents, paid: x.amount_paid_cents,
-          owed: x.status === 'completed' ? x.balance_cents : 0, due: null, status: x.status })));
+          owed: x.status === 'completed' ? x.balance_cents : 0, due: null, status: x.status, what: itemsText(x.items, 4) })));
       } else {
         const s = await backendRequest<{ id: string; reference: string; purchase_date: string; total_cents: number; amount_paid_cents: number;
           balance_cents: number; status: string; due_date?: string | null }[]>(`/purchases?supplier_id=${id}&limit=200`, o);
@@ -122,7 +123,8 @@ export default function ContactScreen() {
         {shown.map((d) => (
           <View key={d.id} style={styles.row}>
             <Pressable onPress={() => openDoc(d)} style={{ flex: 1, minWidth: 150 }}>
-              <Text style={styles.name}>{d.reference ?? 'Sale'}</Text>
+              <Text style={styles.name}>{d.what || d.reference || 'Sale'}</Text>
+              {d.what ? <Text style={styles.small}>{d.reference}</Text> : null}
               <Text style={styles.small}>{d.date}{d.due ? ` · due ${d.due}` : ''}{d.status !== 'completed' && d.status !== 'received' ? ` · ${d.status}` : ''}</Text>
             </Pressable>
             <View style={styles.num}><Text style={styles.small}>Amount</Text><Text style={styles.cell}>{money(d.total)}</Text></View>

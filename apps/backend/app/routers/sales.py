@@ -132,6 +132,7 @@ class SaleSummary(BaseModel):
     balance_cents: int
     payment_status: str
     created_at: datetime
+    items: list[dict] = []        # what was sold: [{"name", "quantity"}], so each credit shows its products
 
 
 async def _sale_out(db: AsyncSession, organization_id: uuid.UUID, sale_id: uuid.UUID) -> SaleOut:
@@ -318,8 +319,17 @@ async def list_sales(
             Payment.method == method).exists())
     stmt = stmt.order_by(Sale.sale_date.desc(), Sale.created_at.desc()).limit(limit).offset(offset)
     rows = (await db.execute(stmt)).all()
+    from app.models.product import Product
+    lines: dict[uuid.UUID, list[dict]] = {}
+    if rows:
+        for sid, pname, qty in (await db.execute(
+                select(SaleItem.sale_id, Product.name, SaleItem.quantity)
+                .join(Product, Product.id == SaleItem.product_id)
+                .where(SaleItem.sale_id.in_([r[0].id for r in rows])).order_by(SaleItem.sale_id))).all():
+            lines.setdefault(sid, []).append({"name": pname, "quantity": int(qty)})
     return [
         SaleSummary(
+            items=lines.get(s.id, []),
             id=s.id,
             reference=s.reference,
             sale_date=s.sale_date,
