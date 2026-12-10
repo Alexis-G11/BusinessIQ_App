@@ -869,6 +869,9 @@ export const backendBillingApi = {
   status(organizationId: string): Promise<BillingStatus> {
     return backendRequest('/billing/status', { organizationId });
   },
+  switchPlan(organizationId: string, plan: PlanKey): Promise<{ plan: PlanKey; name: string }> {
+    return backendRequest('/billing/plan', { method: 'POST', organizationId, body: { plan } });
+  },
   checkout(organizationId: string): Promise<{ url: string }> {
     return backendRequest('/billing/checkout-session', { method: 'POST', organizationId });
   },
@@ -880,7 +883,7 @@ export const backendBillingApi = {
   },
 };
 
-export type PlanKey = 'starter' | 'growth' | 'pro';
+export type PlanKey = 'simple' | 'full';
 
 export interface PlanInfo {
   key: PlanKey;

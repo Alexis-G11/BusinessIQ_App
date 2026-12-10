@@ -115,6 +115,36 @@ async def list_plans(_: OrgContext = Depends(get_org_context)):
     }
 
 
+class PlanChangeIn(BaseModel):
+    plan: str
+
+
+@router.post("/plan")
+async def change_plan(
+    body: PlanChangeIn,
+    ctx: OrgContext = Depends(get_org_context),
+    db: AsyncSession = Depends(get_db),
+):
+    """The owner moves between Simple Business and Full Business. Nothing is ever deleted: on Simple,
+    Full-only pages are locked and their records are kept for when the business moves back."""
+    _require_billing_manager(ctx)
+    if body.plan not in PLANS:
+        raise HTTPException(422, "Choose Simple Business or Full Business.")
+    org = await db.scalar(select(Organization).where(Organization.id == ctx.organization_id).with_for_update())
+    if org is None:
+        raise HTTPException(404, "Business not found")
+    upgrading = PLAN_ORDER.index(body.plan) > PLAN_ORDER.index(effective_plan(org.subscription_status, org.plan))
+    if upgrading and settings.billing_enabled and org.subscription_status != "active":
+        raise HTTPException(402, "Start your subscription on this page first, then switch to Full Business.")
+    old = org.plan
+    org.plan = body.plan
+    from app.services.audit import record_audit_event
+    record_audit_event(db, organization_id=org.id, actor_user_id=ctx.user.id, action="billing.plan_changed",
+                       target_type="organization", target_id=org.id, details={"from": old, "to": body.plan})
+    await db.commit()
+    return {"plan": org.plan, "name": PLANS[org.plan].name}
+
+
 @router.post("/checkout-session", response_model=RedirectOut)
 async def create_checkout_session(
     ctx: OrgContext = Depends(get_org_context),

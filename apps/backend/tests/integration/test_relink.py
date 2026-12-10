@@ -27,7 +27,7 @@ def test_relink_keeps_phone_and_memberships():
             phone = f"+1415{uuid.uuid4().int % 10**7:07d}"
             old = User(id=uuid.uuid4(), full_name="Returning Owner", email=f"back{uuid.uuid4().hex[:8]}@example.com",
                        phone_number=phone, phone_verified_at=datetime.now(timezone.utc).replace(tzinfo=None))
-            org = Organization(name="Returning Shop", currency="usd", currency_exponent=2, timezone="UTC", subscription_status="trialing")
+            org = Organization(plan="full", name="Returning Shop", currency="usd", currency_exponent=2, timezone="UTC", subscription_status="trialing")
             db.add_all([old, org])
             await db.flush()
             db.add(OrganizationUser(organization_id=org.id, user_id=old.id, is_owner=True))

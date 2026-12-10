@@ -84,7 +84,7 @@ def test_whatsapp_bookkeeping_flow(monkeypatch):
             u = User(id=uuid.uuid4(), full_name="WA owner", email=f"wa{uuid.uuid4().hex[:10]}@example.com",
                      phone_number=f"+2507{uuid.uuid4().int % 10**8:08d}", phone_verified_at=datetime.now(timezone.utc).replace(tzinfo=None))
             o = Organization(name="WA Shop", currency="rwf", currency_exponent=0, timezone="Africa/Kigali",
-                             subscription_status="active", plan="pro", country="RW")
+                             subscription_status="active", plan="full", country="RW")
             db.add_all([u, o]); await db.flush()
             db.add(OrganizationUser(organization_id=o.id, user_id=u.id, is_owner=True))
             db.add(UserRole(user_id=u.id, organization_id=o.id, role_id=owner.id))
@@ -198,17 +198,20 @@ def test_whatsapp_bookkeeping_flow(monkeypatch):
 
                 assert "BusinessIQ for WA Shop" in await say(c, "help")
 
-                # Plans: Starter doesn't include it (when billing is on).
+                # Plans: Simple Business doesn't include it.
                 monkeypatch.setattr(settings, "billing_enabled", True)
                 async with AsyncSessionLocal() as db:
-                    org = await db.get(Organization, o.id); org.plan = "starter"; await db.commit()
-                assert "Pro plan" in await say(c, "sold 2 cooking oil cash")
+                    org = await db.get(Organization, o.id); org.plan = "simple"; await db.commit()
+                assert "Full Business" in await say(c, "sold 2 cooking oil cash")
                 assert (await c.post("/api/v1/whatsapp/link", headers=H)).status_code == 402
                 monkeypatch.setattr(settings, "billing_enabled", False)
+                async with AsyncSessionLocal() as db:
+                    org = await db.get(Organization, o.id); org.plan = "full"; await db.commit()
 
                 # Disconnect.
                 assert (await c.delete("/api/v1/whatsapp/link", headers=H)).status_code == 204
-                assert "isn't connected" in await say(c, "help")
+                ans = await say(c, "help")
+                assert "isn't connected" in ans, [m[1][:60] for m in sent[-4:]]
                 async with AsyncSessionLocal() as db:
                     n = await db.scalar(select(func.count(WhatsAppMessage.id)).where(WhatsAppMessage.phone == PHONE))
                     assert n >= 15

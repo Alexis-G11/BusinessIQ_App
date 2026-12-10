@@ -39,7 +39,7 @@ def test_pending_arrivals_and_alerts(monkeypatch):
                      phone_number=f"+2507{uuid.uuid4().int % 10**8:08d}",
                      phone_verified_at=datetime.now(timezone.utc).replace(tzinfo=None))
             o = Organization(name="Kimironko Shop", currency="rwf", currency_exponent=0, timezone="Africa/Kigali",
-                             subscription_status="active", plan="pro", country="RW")
+                             subscription_status="active", plan="full", country="RW")
             db.add_all([u, o]); await db.flush()
             db.add(OrganizationUser(organization_id=o.id, user_id=u.id, is_owner=True))
             db.add(UserRole(user_id=u.id, organization_id=o.id, role_id=owner.id))

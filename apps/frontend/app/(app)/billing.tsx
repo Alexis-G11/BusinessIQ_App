@@ -3,7 +3,7 @@ import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-nat
 import { useRouter } from 'expo-router';
 import { CheckCircle2, Gift, MessageCircle } from 'lucide-react-native';
 import { useBusiness } from '@/context/BusinessContext';
-import { backendBillingApi, type BillingStatus, type PlanInfo } from '@/lib/backend';
+import { backendBillingApi, type BillingStatus, type PlanInfo, type PlanKey } from '@/lib/backend';
 import { refreshPlan, usePlans } from '@/lib/plans';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -16,7 +16,7 @@ const SUPPORT_WHATSAPP = (process.env.EXPO_PUBLIC_SUPPORT_WHATSAPP ?? '').replac
 
 const STATUS_TEXT: Record<string, string> = {
   active: 'Your plan is active.',
-  trialing: 'You are on the free trial, with every feature.',
+  trialing: 'You are on the free trial.',
   past_due: 'Your payment is overdue. Pay to keep your plan.',
   canceled: 'Your plan has ended.',
   pending_payment: 'Waiting for your first payment.',
@@ -32,7 +32,7 @@ function PlanCard({ plan, prev, names, current, onChoose }: {
   plan: PlanInfo; prev?: PlanInfo; names: Record<string, string>; current: boolean; onChoose: () => void;
 }) {
   const adds = prev ? plan.features.filter((f) => !prev.features.includes(f)) : plan.features;
-  const popular = plan.key === 'growth';
+  const popular = false;
   return (
     <View style={[styles.plan, current && styles.planCurrent, popular && !current && styles.planPopular]}>
       <View style={styles.planHead}>
@@ -65,6 +65,7 @@ export default function BillingScreen() {
   const [status, setStatus] = useState<BillingStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [chosen, setChosen] = useState<PlanInfo | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!currentBusiness) return;
@@ -82,6 +83,14 @@ export default function BillingScreen() {
   if (!status || !data?.plans) return <LoadingState message="Loading plans..." />;
 
   const plans = data.plans;
+  const switchTo = async (plan: PlanInfo) => {
+    if (!currentBusiness) return;
+    try {
+      await backendBillingApi.switchPlan(currentBusiness.id, plan.key as PlanKey);
+      setMsg(`You are now on ${plan.name}.`);
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not change the plan.'); }
+  };
   const pay = (plan: PlanInfo) => {
     setChosen(plan);
     const text = encodeURIComponent(`Hello BusinessIQ, I'd like the ${plan.name} plan ($${plan.price_usd}/month) for "${currentBusiness?.name}".`);
@@ -96,12 +105,14 @@ export default function BillingScreen() {
         <Card>
           <View style={styles.headRow}>
             <Gift size={22} color={colors.primary} />
-            <Text style={styles.cardTitle}>Every feature is free during the pilot</Text>
+            <Text style={styles.cardTitle}>Both plans are free during the pilot</Text>
           </View>
           <Text style={styles.body}>
-            You don't need to pay anything now. When paid plans start, you'll choose one of the plans below, and we'll give you
-            plenty of notice first. Your records stay yours either way.
+            You are on {plans.find((p) => p.key === status.effective_plan)?.name ?? 'Simple Business'}. Switch between Simple Business
+            and Full Business below whenever you like, free. Switching never deletes anything: on Simple, the Full Business
+            pages are locked and their records wait for you.
           </Text>
+          {msg ? <Text style={[styles.body, { color: colors.success }]}>{msg}</Text> : null}
         </Card>
       ) : (
         <Card>
@@ -123,8 +134,8 @@ export default function BillingScreen() {
       <View style={styles.plans}>
         {plans.map((p, i) => (
           <PlanCard key={p.key} plan={p} prev={plans[i - 1]} names={data.feature_names}
-            current={!status.free_access && status.subscription_status === 'active' && status.plan === p.key}
-            onChoose={() => pay(p)} />
+            current={status.effective_plan === p.key && (status.free_access || status.subscription_status === 'active')}
+            onChoose={() => (status.free_access && status.can_manage_billing ? switchTo(p) : pay(p))} />
         ))}
       </View>
 

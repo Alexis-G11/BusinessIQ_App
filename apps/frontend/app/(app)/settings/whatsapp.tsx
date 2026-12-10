@@ -106,7 +106,7 @@ export default function WhatsAppSettings() {
         <View style={{ flex: 1 }}>
           <View style={styles.titleRow}>
             <Text style={styles.title}>WhatsApp bookkeeping</Text>
-            {!live ? <Badge label="Coming soon" tone="warning" /> : <Badge label="Pro plan" tone="success" />}
+            {!live ? <Badge label="Coming soon" tone="warning" /> : <Badge label="Full Business" tone="success" />}
           </View>
           <Text style={styles.subtitle}>
             Record sales and expenses by sending a text or voice note on WhatsApp, and ask about your numbers, without opening BusinessIQ.
@@ -157,7 +157,7 @@ export default function WhatsAppSettings() {
               </>
             ) : !status.included_in_plan ? (
               <>
-                <Text style={styles.stepText}>WhatsApp bookkeeping is part of the Pro plan.</Text>
+                <Text style={styles.stepText}>WhatsApp bookkeeping is part of Full Business.</Text>
                 <View style={{ marginTop: spacing.md }}><Button label="See plans" onPress={() => router.push('/(app)/billing' as never)} /></View>
               </>
             ) : status.link ? (

@@ -32,7 +32,7 @@ def test_pilot_monitor():
                 u = User(id=uuid.uuid4(), full_name=f"{name} owner", email=f"m{uuid.uuid4().hex[:10]}@example.com",
                          phone_number=f"+2507{uuid.uuid4().int % 10**8:08d}",
                          phone_verified_at=datetime.now(timezone.utc).replace(tzinfo=None))
-                o = Organization(name=name, currency="rwf", currency_exponent=0, timezone="Africa/Kigali",
+                o = Organization(plan="full", name=name, currency="rwf", currency_exponent=0, timezone="Africa/Kigali",
                                  subscription_status="trialing", country="RW")
                 db.add_all([u, o]); await db.flush()
                 db.add(OrganizationUser(organization_id=o.id, user_id=u.id, is_owner=True))

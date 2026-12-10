@@ -553,7 +553,7 @@ async def handle_message(db: AsyncSession, phone: str, message: dict) -> str | N
         return await done("You're no longer a member of this business, so this number has been disconnected.")
     if FEATURE not in features_for(org.subscription_status, org.plan):
         plan = cheapest_plan_with(FEATURE)
-        return await done(f"WhatsApp bookkeeping is part of the {plan.name} plan (${plan.price_usd}/month). "
+        return await done(f"WhatsApp bookkeeping is part of {plan.name}. "
                           "Upgrade on the Plan page in BusinessIQ to use it.")
 
     word = _norm(text or "").strip()

@@ -30,7 +30,7 @@ def test_invoices_receipts_and_installments():
             u = User(id=uuid.uuid4(), full_name="Doc owner", email=f"doc{uuid.uuid4().hex[:10]}@example.com",
                      phone_number=f"+2507{uuid.uuid4().int % 10**8:08d}", phone_verified_at=datetime.now(timezone.utc).replace(tzinfo=None))
             o = Organization(name="Nova General Trading", currency="usd", currency_exponent=2, timezone="Africa/Monrovia",
-                             subscription_status="active", plan="pro", country="LR", phone="+231 77 123 4567",
+                             subscription_status="active", plan="full", country="LR", phone="+231 77 123 4567",
                              address={"formatted": "Monrovia, Liberia"})
             db.add_all([u, o]); await db.flush()
             db.add(OrganizationUser(organization_id=o.id, user_id=u.id, is_owner=True))

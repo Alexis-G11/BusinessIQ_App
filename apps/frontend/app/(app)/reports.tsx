@@ -173,7 +173,7 @@ export default function ReportsScreen() {
       {locked ? (
         <View style={styles.locked}>
           <Lock size={18} color={colors.textSecondary} />
-          <Text style={styles.lockedText}>The balance sheet and cash flow statement are in the Growth plan.</Text>
+          <Text style={styles.lockedText}>Reports are part of Full Business.</Text>
           <Pressable onPress={() => router.push('/(app)/billing' as never)}><Text style={styles.link}>See plans</Text></Pressable>
         </View>
       ) : (

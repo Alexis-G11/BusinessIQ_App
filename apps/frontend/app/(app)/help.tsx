@@ -43,7 +43,7 @@ export default function HelpScreen() {
       { title: 'Tracking overdue invoices', content: 'The Invoices page automatically marks invoices as overdue if the due date has passed and the invoice is not fully paid. Check the Receivables page for all outstanding amounts.' },
     ]},
     { title: 'Products & Inventory', desc: 'Managing your product catalog', topics: [
-      { title: 'Adding products', content: 'Tap "Add Product" on the Products page. Choose Add one product, Add a list of products (type them one per line, or upload Excel, Word or PDF), or, on the Growth plan, Tell the AI your products.' },
+      { title: 'Adding products', content: 'Tap "Add Product" on the Products page. Choose Add one product, Add a list of products (type them one per line, or upload Excel, Word or PDF), or, on Full Business, Tell the AI your products.' },
       { title: 'Setting reorder levels', content: 'When adding or editing a product, set a reorder threshold. The system will alert you on the dashboard when stock falls to or below this level.' },
       { title: 'Tracking stock', content: 'Stock goes down by itself when you sell and up when goods arrive. Open Stock: Running low shows what to buy, Buy more shows what you ordered and lets you tick it in when it arrives, and All stock shows every product with On hand, Pending and a green, yellow or red light. Turn on "Email me every morning" in Running low to get one short email on days when something needs you.' },
       { title: 'Importing products', content: 'Use the Bulk Add feature: paste lines in the format "name, selling price, stock, [cost price], [SKU], [unit]". The system validates each line and imports all products at once.' },

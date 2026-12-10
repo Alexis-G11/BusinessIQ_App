@@ -32,7 +32,7 @@ def test_live_analytics_updates_with_each_sale():
             u = User(id=uuid.uuid4(), full_name="Live owner", email=f"lv{uuid.uuid4().hex[:10]}@example.com",
                      phone_number=f"+2507{uuid.uuid4().int % 10**8:08d}", phone_verified_at=datetime.now(timezone.utc).replace(tzinfo=None))
             o = Organization(name="Live Shop", currency="rwf", currency_exponent=0, timezone="Africa/Kigali",
-                             subscription_status="active", plan="starter", country="RW")
+                             subscription_status="active", plan="simple", country="RW")
             db.add_all([u, o]); await db.flush()
             db.add(OrganizationUser(organization_id=o.id, user_id=u.id, is_owner=True))
             db.add(UserRole(user_id=u.id, organization_id=o.id, role_id=owner.id))
@@ -44,11 +44,12 @@ def test_live_analytics_updates_with_each_sale():
         old = settings.billing_enabled
         try:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t", timeout=60) as c:
-                # Starter does not include Analytics.
-                settings.billing_enabled = True
+                # Simple Business does not include Analytics, even in the free pilot.
                 r = await c.get("/api/v1/analytics/live", headers=H)
-                assert r.status_code == 402 and r.headers.get("x-required-plan") == "pro"
-                settings.billing_enabled = False
+                assert r.status_code == 402 and r.headers.get("x-required-plan") == "full"
+                assert (await c.get("/api/v1/analytics/dashboard", headers=H)).status_code == 402
+                async with AsyncSessionLocal() as db:
+                    org = await db.get(Organization, o.id); org.plan = "full"; await db.commit()
 
                 empty = (await c.get("/api/v1/analytics/live", headers=H)).json()
                 assert empty["recent_sales"] == [] and sum(empty["today"]["by_hour"]) == 0

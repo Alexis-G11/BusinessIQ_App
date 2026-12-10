@@ -1,7 +1,5 @@
 import React from 'react';
-import { OwedScreen } from '@/components/finance/OwedScreen';
+import { Redirect } from 'expo-router';
 
-/** Money customers still owe the business. */
-export default function ReceivablesScreen() {
-  return <OwedScreen which="receivables" />;
-}
+/** Now a tab of Financial Obligations. */
+export default function ReceivablesScreen() { return <Redirect href={'/(app)/obligations?tab=receivables' as never} />; }

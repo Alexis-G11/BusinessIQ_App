@@ -18,14 +18,14 @@ import { colors, fontSizes, fontWeights, spacing } from '@/theme';
 
 type Which = 'receivables' | 'payables';
 const TEXT = {
-  receivables: { title: 'Receivables', plain: 'Money customers still owe your business.', party: 'Customer', parties: 'By customer',
+  receivables: { title: 'Money owed to you', plain: 'Each credit sale on its own line: what was sold, paid so far, and still owed.', party: 'Customer', parties: 'By customer',
     docs: 'All invoices', period: 'Collected', pay: 'Record payment', empty: 'No customer owes you money.' },
-  payables: { title: 'Payables', plain: 'Money your business still owes suppliers.', party: 'Supplier', parties: 'By supplier',
+  payables: { title: 'Money you owe', plain: 'Bills from suppliers not fully paid yet, and when each is due.', party: 'Supplier', parties: 'By supplier',
     docs: 'All bills', period: 'Paid to suppliers', pay: 'Pay', empty: 'You owe no supplier money.' },
 };
 const AGING_COLORS = ['#16A34A', '#EAB308', '#F97316', '#EF4444', '#991B1B'];
 
-export function OwedScreen({ which }: { which: Which }) {
+export function OwedScreen({ which, top }: { which: Which; top?: React.ReactNode }) {
   const router = useRouter();
   const t = TEXT[which];
   const { currentBusiness } = useBusiness();
@@ -77,9 +77,10 @@ export function OwedScreen({ which }: { which: Which }) {
 
   return (
     <ScrollView style={styles.page} contentContainerStyle={[styles.content, isPhone && { padding: spacing.md }]}>
+      {top}
       <View style={styles.titleRow}>
         <View style={{ flex: 1, minWidth: 220 }}>
-          <Text style={styles.title}>{t.title}</Text>
+          <Text style={[styles.title, top ? { fontSize: 19 } : null]}>{t.title}</Text>
           <Text style={styles.sub}>{t.plain}</Text>
         </View>
         <Button label="Excel" variant="outline" size="sm" leftIcon={<FileSpreadsheet size={15} color={colors.text} />}

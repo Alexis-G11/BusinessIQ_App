@@ -72,7 +72,7 @@ export default function StockScreen() {
 
       {current.locked ? (
         <View style={styles.locked}>
-          <Text style={styles.lockedTitle}>{tab === 'low' ? 'Running low and email alerts' : 'Ordering and pending arrivals'} are in the Growth plan</Text>
+          <Text style={styles.lockedTitle}>{tab === 'low' ? 'Running low and email alerts' : 'Ordering and pending arrivals'} are not in your plan</Text>
           <Text style={styles.sub}>All stock is in your plan.</Text>
           <Pressable onPress={() => router.push('/(app)/billing' as never)}><Text style={styles.link}>See plans</Text></Pressable>
         </View>

@@ -53,7 +53,7 @@ async def _scenario():
                 phone_verified_at=datetime.now(timezone.utc).replace(tzinfo=None),
             )
             now = datetime.now(timezone.utc).replace(tzinfo=None)
-            org = Organization(
+            org = Organization(plan="full", 
                 name=business, currency="rwf", currency_exponent=0, timezone="Africa/Kigali",
                 subscription_status="trialing", trial_started_at=now - timedelta(days=60),
                 trial_ends_at=now - timedelta(days=30),  # expired: free mode must still allow access
@@ -281,13 +281,16 @@ async def _scenario():
         berlin = r.json()["organization"]
         assert berlin["currency"] == "eur" and berlin["currency_exponent"] == 2
         hb2 = {"X-Organization-Id": berlin["id"]}
+        # New businesses start on Simple Business; this one moves to Full for the balance sheet below.
+        assert (await client.get("/api/v1/billing/status", headers=hb2)).json()["effective_plan"] == "simple"
+        assert (await client.post("/api/v1/billing/plan", headers=hb2, json={"plan": "full"})).status_code == 200
         r = await client.post("/api/v1/products", json={
             "name": "Croissant", "selling_price_cents": 1500, "cost_price_cents": 650,
             "reorder_level": 12, "initial_stock": 40,
         }, headers={**hb2, "Idempotency-Key": "croissant"})
         assert r.status_code == 201, r.text
         assert r.json()["stock_quantity"] == 40
-        day = (await client.get("/api/v1/analytics/dashboard", headers=hb2)).json()["period_end"]
+        day = (await client.get("/api/v1/analytics/data-check", headers=hb2)).json()["as_of"]
         bs = (await client.get("/api/v1/reports/balance-sheet", params={"as_of": day}, headers=hb2)).json()
         assert bs["is_balanced"] and float(bs["total_assets"]) == 40 * 6.5
         r = await client.post("/api/v1/organizations", json={"name": "Kuwait Shop", "currency": "kwd"})

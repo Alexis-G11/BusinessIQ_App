@@ -12,8 +12,8 @@ import { colors, fontSizes, fontWeights, spacing } from '@/theme';
 
 /** For the BusinessIQ owner only (PLATFORM_ADMIN_EMAILS on the server). */
 
-const PLAN_NAME: Record<PlanKey, string> = { starter: 'Starter', growth: 'Growth', pro: 'Pro' };
-const PLAN_PRICE: Record<PlanKey, number> = { starter: 5, growth: 12, pro: 19 };
+const PLAN_NAME: Record<PlanKey, string> = { simple: 'Simple', full: 'Full' };
+const PLAN_PRICE: Record<PlanKey, number> = { simple: 5, full: 15 };
 
 const STATUS: Record<PilotShop['status'], { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }> = {
   active: { label: 'Active today', tone: 'success' },
@@ -127,7 +127,7 @@ export default function AdminMonitorScreen() {
               {' · '}{s.subscription_status === 'active' ? 'paid' : s.subscription_status}
             </Text>
             <View style={styles.planBtns}>
-              {(['starter', 'growth', 'pro'] as PlanKey[]).map((k) => {
+              {(['simple', 'full'] as PlanKey[]).map((k) => {
                 const on = s.plan === k && s.subscription_status === 'active';
                 return (
                   <Pressable key={k} disabled={on || saving === s.id} onPress={() => void setPlan(s, k)} accessibilityRole="button"

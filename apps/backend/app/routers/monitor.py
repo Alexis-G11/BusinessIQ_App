@@ -177,7 +177,7 @@ async def pilot_overview(
 
 
 class PlanSet(BaseModel):
-    plan: str = Field(pattern="^(starter|growth|pro)$")
+    plan: str = Field(pattern="^(simple|full)$")
     status: str = Field(default="active", pattern="^(active|trialing|past_due|canceled)$")
 
 

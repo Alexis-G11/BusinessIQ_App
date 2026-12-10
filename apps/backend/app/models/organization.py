@@ -9,7 +9,7 @@ from app.database import Base
 class Organization(Base):
     __tablename__ = "organizations"
     __table_args__ = (
-        CheckConstraint("plan IN ('starter', 'growth', 'pro')", name="ck_organizations_plan"),
+        CheckConstraint("plan IN ('simple', 'full')", name="ck_organizations_plan"),
         CheckConstraint(
             "trial_ends_at IS NULL OR trial_started_at IS NULL OR trial_ends_at >= trial_started_at",
             name="ck_organizations_trial_window_order",
@@ -41,8 +41,8 @@ class Organization(Base):
     stripe_subscription_id: Mapped[str | None] = mapped_column(String, nullable=True)
     
     subscription_status: Mapped[str] = mapped_column(String, default="trialing")
-    # Which paid plan (starter | growth | pro); applies once the subscription is active (app/plans.py).
-    plan: Mapped[str] = mapped_column(String, nullable=False, default="starter", server_default="starter")
+    # Simple Business (default) or Full Business; see app/plans.py.
+    plan: Mapped[str] = mapped_column(String, nullable=False, default="simple", server_default="simple")
     trial_started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     trial_ends_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     business_size: Mapped[str] = mapped_column(String, nullable=True)  # micro|small|medium

@@ -37,7 +37,7 @@ export default function NewSaleScreen() {
   const { currentBusiness } = useBusiness();
   const { data: products, loading: productsLoading, error: productsError } = useProducts();
   const { data: customers, loading: customersLoading, error: customersError } = useContacts('customer');
-  // Customers and credit sales come with the Growth plan; on Starter the section is simply hidden.
+  // Customers and credit sales are in every plan; the section hides only if the plan lacks them.
   const creditAllowed = usePlan(currentBusiness?.id).has('credit');
   const [search, setSearch] = useState('');
   const [quickAddCode, setQuickAddCode] = useState<string | null>(null);

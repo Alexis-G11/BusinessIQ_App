@@ -31,7 +31,7 @@ def test_daily_totals_and_stock_count_give_correct_profit():
             owner = await db.scalar(select(Role).where(Role.name == "owner"))
             u = User(id=uuid.uuid4(), full_name="Till Owner", email=f"till{uuid.uuid4().hex[:8]}@example.com",
                      phone_number=f"+2507{uuid.uuid4().int % 10**8:08d}", phone_verified_at=datetime.now(timezone.utc).replace(tzinfo=None))
-            o = Organization(name="Totals Shop", currency="rwf", currency_exponent=0, timezone="Africa/Kigali", subscription_status="trialing", country="RW")
+            o = Organization(plan="full", name="Totals Shop", currency="rwf", currency_exponent=0, timezone="Africa/Kigali", subscription_status="trialing", country="RW")
             db.add_all([u, o])
             await db.flush()
             db.add(OrganizationUser(organization_id=o.id, user_id=u.id, is_owner=True))

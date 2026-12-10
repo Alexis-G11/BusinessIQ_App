@@ -17,12 +17,11 @@ export const navSections: NavSection[] = [
     label: 'Overview',
     items: [
       { label: 'Today', href: '/(app)/today', icon: 'CalendarCheck' },
-      { label: 'Analytics', href: '/(app)/analytics', icon: 'TrendingUp' },
       { label: 'Business Health', href: '/(app)/health', icon: 'Activity' },
     ],
   },
   {
-    label: 'Operations',
+    label: 'Every day',
     items: [
       { label: 'Sales & POS', href: '/(app)/sales', icon: 'ShoppingCart' },
       { label: 'Products & Services', href: '/(app)/products', icon: 'Package' },
@@ -30,21 +29,17 @@ export const navSections: NavSection[] = [
       { label: 'Stock alerts', href: '/(app)/stock?tab=low', icon: 'Bell' },
       { label: 'Contacts', href: '/(app)/customers', icon: 'Users' },
       { label: 'Payments', href: '/(app)/payments', icon: 'CreditCard' },
-    ],
-  },
-  {
-    label: 'Finance',
-    items: [
       { label: 'Expenses', href: '/(app)/expenses', icon: 'Receipt' },
-      { label: 'Receivables', href: '/(app)/receivables', icon: 'ArrowDownToLine' },
-      { label: 'Payables', href: '/(app)/payables', icon: 'ArrowUpFromLine' },
-      { label: 'Reports', href: '/(app)/reports', icon: 'BarChart3' },
     ],
   },
   {
-    label: 'Intelligence',
+    // Shown on both plans; on Simple Business each carries a lock and opens the upgrade note.
+    label: 'Full Business',
     items: [
+      { label: 'Analytics', href: '/(app)/analytics', icon: 'TrendingUp' },
       { label: 'AI Assistant', href: '/(app)/ai-assistant', icon: 'Sparkles' },
+      { label: 'Financial Obligations', href: '/(app)/obligations', icon: 'Scale' },
+      { label: 'Reports', href: '/(app)/reports', icon: 'BarChart3' },
       { label: 'WhatsApp', href: '/(app)/settings/whatsapp', icon: 'MessageCircle' },
     ],
   },

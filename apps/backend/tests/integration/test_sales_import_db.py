@@ -31,7 +31,7 @@ def test_pos_upload_records_books_stock_and_never_duplicates():
             owner = await db.scalar(select(Role).where(Role.name == "owner"))
             u = User(id=uuid.uuid4(), full_name="POS Owner", email=f"pos{uuid.uuid4().hex[:8]}@example.com",
                      phone_number=f"+2507{uuid.uuid4().int % 10**8:08d}", phone_verified_at=datetime.now(timezone.utc).replace(tzinfo=None))
-            o = Organization(name="POS Mart", currency="rwf", currency_exponent=0, timezone="Africa/Kigali", subscription_status="trialing", country="RW")
+            o = Organization(plan="full", name="POS Mart", currency="rwf", currency_exponent=0, timezone="Africa/Kigali", subscription_status="trialing", country="RW")
             db.add_all([u, o])
             await db.flush()
             db.add(OrganizationUser(organization_id=o.id, user_id=u.id, is_owner=True))

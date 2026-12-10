@@ -28,7 +28,7 @@ def test_statements_agree():
             u = User(id=uuid.uuid4(), full_name="Report owner", email=f"r{uuid.uuid4().hex[:10]}@example.com",
                      phone_number=f"+2507{uuid.uuid4().int % 10**8:08d}", phone_verified_at=datetime.now(timezone.utc).replace(tzinfo=None))
             o = Organization(name="Report Shop", currency="rwf", currency_exponent=0, timezone="UTC",
-                             subscription_status="active", plan="pro", country="RW", address={"formatted": "KN 5 Rd, Kigali"})
+                             subscription_status="active", plan="full", country="RW", address={"formatted": "KN 5 Rd, Kigali"})
             db.add_all([u, o]); await db.flush()
             db.add(OrganizationUser(organization_id=o.id, user_id=u.id, is_owner=True))
             db.add(UserRole(user_id=u.id, organization_id=o.id, role_id=owner.id))

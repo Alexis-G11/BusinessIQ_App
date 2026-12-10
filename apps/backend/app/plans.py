@@ -1,9 +1,9 @@
 """BusinessIQ plans: what each price includes. Change prices, features and limits here only.
 
 How access is decided (see `features_for`):
-* Billing switched off (free pilot): every business gets everything.
-* On a free trial: everything (the top plan), so owners see the full product before choosing.
-* Paid (subscription_status "active"): the features of the business's own plan.
+* Every business is on Simple Business or Full Business (organizations.plan). New businesses start on Simple.
+* What a business can use is always its own plan, during the free pilot and trials too.
+* Changing plan never deletes anything: Full-only pages are locked on Simple, their records stay.
 The API enforces this (`plan_guard`), so a locked feature can't be reached by calling the API directly.
 """
 from dataclasses import dataclass, field
@@ -18,16 +18,16 @@ FEATURES: dict[str, str] = {
     "sales": "Sales & POS, receipts and daily totals",
     "products": "Products, inventory and stock counts",
     "expenses": "Expenses",
-    "dashboard": "Today, Dashboard and 14-day sales forecast",
-    "income_statement": "Profit and loss report",
+    "dashboard": "Today: what needs you, and a 14-day sales forecast",
+    "income_statement": "Profit and loss figures",
     "setup_check": "Setup guide and data check",
     "sales_import": "Upload sales from your POS",
-    "purchases": "Purchases, suppliers and what you owe",
-    "credit": "Customers, credit sales, invoices and payments",
-    "receivables": "Receivables and payables",
+    "purchases": "Buying stock, suppliers and deliveries",
+    "credit": "Contacts, credit sales, invoices and payments",
+    "receivables": "Financial Obligations: money customers owe you and money you owe, in one place",
     "stock_alerts": "Stock alerts and reorder suggestions",
     "business_health": "Business Health check",
-    "full_reports": "Balance sheet and cash flow reports",
+    "full_reports": "Reports: income statement, balance sheet, cash flow, Excel and PDF",
     "multi_currency": "Extra currencies (USD, LRD and more)",
     "analytics": "Analytics: trends, busy days, margins",
     "ai_products": "Add products by telling the AI (write or say your list)",
@@ -49,21 +49,23 @@ class Plan:
     highlights: list[str] = field(default_factory=list)
 
 
-_STARTER = {"sales", "products", "expenses", "dashboard", "income_statement", "setup_check"}
-_GROWTH = _STARTER | {"sales_import", "purchases", "credit", "receivables", "stock_alerts", "business_health",
-                      "full_reports", "multi_currency", "ai_products"}
-_PRO = _GROWTH | {"analytics", "ai_assistant", "activity_log", "voice_bookkeeping"}
+_SIMPLE = {"sales", "products", "expenses", "dashboard", "income_statement", "setup_check", "sales_import",
+           "purchases", "credit", "stock_alerts", "business_health", "multi_currency"}
+_FULL = _SIMPLE | {"receivables", "full_reports", "analytics", "ai_assistant", "ai_products", "activity_log",
+                   "voice_bookkeeping"}
 
 PLANS: dict[str, Plan] = {
-    "starter": Plan("starter", "Starter", 5, "For a small shop keeping its first digital books.", frozenset(_STARTER),
-                    max_users=2, max_extra_currencies=0),
-    "growth": Plan("growth", "Growth", 12, "For shops that buy on credit, sell on credit and stock many products.",
-                   frozenset(_GROWTH), max_users=5, max_extra_currencies=2),
-    "pro": Plan("pro", "Pro", 19, "For supermarkets and busy shops that want AI and deeper insight.",
-                frozenset(_PRO), max_users=15, max_extra_currencies=5),
+    "simple": Plan("simple", "Simple Business", 5,
+                   "Sell, keep stock, get low-stock alerts and track spending. Everything a shop needs every day.",
+                   frozenset(_SIMPLE), max_users=3, max_extra_currencies=2),
+    "full": Plan("full", "Full Business", 15,
+                 "Everything in Simple, plus Analytics, the AI Assistant, money owed in and out, and full reports.",
+                 frozenset(_FULL), max_users=15, max_extra_currencies=5),
 }
-PLAN_ORDER = ["starter", "growth", "pro"]
-TOP_PLAN = "pro"
+PLAN_ORDER = ["simple", "full"]
+TOP_PLAN = "full"
+# Old plan names from before December 2026, for anything still holding them.
+LEGACY = {"starter": "simple", "growth": "simple", "pro": "full"}
 
 # API paths locked to a feature (longest prefix wins). Methods: None = all methods.
 PATH_FEATURES: list[tuple[str, set[str] | None, str]] = [
@@ -84,6 +86,10 @@ PATH_FEATURES: list[tuple[str, set[str] | None, str]] = [
     ("/api/v1/stock/pending", None, "purchases"),
     ("/api/v1/stock/receive", None, "purchases"),
     ("/api/v1/analytics/live", None, "analytics"),
+    ("/api/v1/analytics/dashboard", None, "analytics"),
+    ("/api/v1/reports/doc", None, "full_reports"),
+    ("/api/v1/reports/xlsx", None, "full_reports"),
+    ("/api/v1/reports/xlsx/expenses", None, "expenses"),   # the Expenses page's own Excel button
     ("/api/v1/health", None, "business_health"),
     ("/api/v1/reports/balance-sheet", None, "full_reports"),
     ("/api/v1/reports/cash-flow", None, "full_reports"),
@@ -102,10 +108,9 @@ PATH_FEATURES: list[tuple[str, set[str] | None, str]] = [
 
 
 def effective_plan(subscription_status: str, plan: str | None) -> str:
-    """The plan whose features apply right now."""
-    if not settings.billing_enabled or subscription_status == "trialing":
-        return TOP_PLAN
-    return plan if plan in PLANS else "starter"
+    """The plan whose features apply right now: always the business's own plan (Simple by default)."""
+    plan = LEGACY.get(plan or "", plan)
+    return plan if plan in PLANS else "simple"
 
 
 def features_for(subscription_status: str, plan: str | None) -> frozenset[str]:
@@ -129,7 +134,8 @@ def upgrade_error(feature: str) -> HTTPException:
     plan = cheapest_plan_with(feature)
     return HTTPException(
         status_code=402,
-        detail=f"{FEATURES[feature].split(' (')[0]} is part of the {plan.name} plan (${plan.price_usd}/month). Upgrade on the Plan page to use it.",
+        detail=f"{FEATURES[feature].split(':')[0].split(' (')[0]} is part of {plan.name}. "
+               "To use it, switch to it on the Plan page. Your records are safe either way.",
         headers={"X-Required-Plan": plan.key, "X-Feature": feature},
     )
 

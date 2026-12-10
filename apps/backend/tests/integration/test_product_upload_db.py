@@ -86,7 +86,7 @@ def test_upload_preview_save_and_reupload(monkeypatch):
             u = User(id=uuid.uuid4(), full_name="Upload owner", email=f"up{uuid.uuid4().hex[:10]}@example.com",
                      phone_number=f"+2507{uuid.uuid4().int % 10**8:08d}", phone_verified_at=datetime.now(timezone.utc).replace(tzinfo=None))
             o = Organization(name="Upload Shop", currency="usd", currency_exponent=2, timezone="Africa/Monrovia",
-                             subscription_status="active", plan="starter", country="LR")
+                             subscription_status="active", plan="simple", country="LR")
             db.add_all([u, o]); await db.flush()
             db.add(OrganizationUser(organization_id=o.id, user_id=u.id, is_owner=True))
             db.add(UserRole(user_id=u.id, organization_id=o.id, role_id=owner.id))
@@ -220,7 +220,7 @@ def test_ai_product_entry_is_growth_and_up(monkeypatch):
             u = User(id=uuid.uuid4(), full_name="AI owner", email=f"ai{uuid.uuid4().hex[:10]}@example.com",
                      phone_number=f"+2507{uuid.uuid4().int % 10**8:08d}", phone_verified_at=datetime.now(timezone.utc).replace(tzinfo=None))
             o = Organization(name="AI Shop", currency="usd", currency_exponent=2, timezone="Africa/Monrovia",
-                             subscription_status="active", plan="starter", country="LR")
+                             subscription_status="active", plan="simple", country="LR")
             db.add_all([u, o]); await db.flush()
             db.add(OrganizationUser(organization_id=o.id, user_id=u.id, is_owner=True))
             db.add(UserRole(user_id=u.id, organization_id=o.id, role_id=owner.id))
@@ -256,9 +256,9 @@ def test_ai_product_entry_is_growth_and_up(monkeypatch):
                 # Starter ($5) does not include it: refused by the server, not just hidden.
                 monkeypatch.setattr(settings, "billing_enabled", True)
                 r = await c.post("/api/v1/products/ai/read", headers=H, json={"messages": [msg]})
-                assert r.status_code == 402 and r.headers.get("x-required-plan") == "growth"
+                assert r.status_code == 402 and r.headers.get("x-required-plan") == "full"
                 async with AsyncSessionLocal() as db:
-                    org = await db.get(Organization, o.id); org.plan = "growth"; await db.commit()
+                    org = await db.get(Organization, o.id); org.plan = "full"; await db.commit()
 
                 first = (await c.post("/api/v1/products/ai/read", headers=H, json={"messages": [msg]})).json()
                 assert first["counts"] == {"new": 3, "update": 0, "error": 1, "warning": 0}

@@ -93,7 +93,7 @@ export const reportsApi = {
     const res = await fetch(`${API_URL}/api/v1/reports/xlsx/${kind}?${query(p, compare)}`, {
       headers: { 'X-Organization-Id': org, ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}) },
     });
-    if (!res.ok) throw new BackendError(res.status === 402 ? 'This report is in the Growth plan.' : 'Could not make the Excel file. Try again.', res.status);
+    if (!res.ok) throw new BackendError(res.status === 402 ? 'This report is part of Full Business.' : 'Could not make the Excel file. Try again.', res.status);
     const blob = await res.blob();
     if (typeof document === 'undefined') return;
     const url = URL.createObjectURL(blob);

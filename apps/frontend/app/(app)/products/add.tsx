@@ -36,7 +36,7 @@ export default function AddProductChooserScreen() {
       title: 'Tell the AI your products',
       desc: aiAllowed
         ? 'Just write or say what you have, like “100 bags of rice, bought at 20, sell at 27”. The AI makes the list for you.'
-        : 'Write or say what you have and the AI makes the list. Part of the Growth plan.',
+        : 'Write or say what you have and the AI makes the list. Part of Full Business.',
       Icon: Sparkles,
       route: aiAllowed ? '/(app)/products/ai' : '/(app)/billing',
       locked: !aiAllowed,

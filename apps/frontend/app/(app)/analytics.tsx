@@ -364,7 +364,7 @@ export default function AnalyticsScreen() {
 
                 <Tile
                   title="Today by hour"
-                  subtitle={live ? `Compared with last ${compareDay}` : liveLocked ? 'Part of the Pro plan' : 'Loading…'}
+                  subtitle={live ? `Compared with last ${compareDay}` : liveLocked ? 'Part of Full Business' : 'Loading…'}
                   width={box.hour.w}
                   height={box.hour.h}
                 >
@@ -389,7 +389,7 @@ export default function AnalyticsScreen() {
                     </>
                   ) : liveLocked ? (
                     <View style={[styles.emptyVisual, { gap: 10 }]}>
-                      <Text style={styles.emptyText}>The live hour-by-hour view is part of the Pro plan.</Text>
+                      <Text style={styles.emptyText}>The live hour-by-hour view is part of Full Business.</Text>
                       <Button label="See plans" size="sm" onPress={() => router.push('/(app)/billing' as never)} />
                     </View>
                   ) : <View style={styles.emptyVisual}><Text style={styles.emptyText}>Loading live numbers…</Text></View>}

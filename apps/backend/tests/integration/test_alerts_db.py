@@ -49,7 +49,7 @@ def test_receiving_and_automatic_alerts(monkeypatch):
                      phone_number=f"+2507{uuid.uuid4().int % 10**8:08d}",
                      phone_verified_at=datetime.now(timezone.utc).replace(tzinfo=None))
             o = Organization(name="Nyamirambo Shop", currency="rwf", currency_exponent=0, timezone="Africa/Kigali",
-                             subscription_status="active", plan="pro", country="RW", phone="+250788000111")
+                             subscription_status="active", plan="full", country="RW", phone="+250788000111")
             db.add_all([u, o]); await db.flush()
             db.add(OrganizationUser(organization_id=o.id, user_id=u.id, is_owner=True))
             db.add(UserRole(user_id=u.id, organization_id=o.id, role_id=owner.id))

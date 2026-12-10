@@ -42,7 +42,7 @@ def test_assistant_with_gemini_uses_the_business_tools():
             owner = await db.scalar(select(Role).where(Role.name == "owner"))
             u = User(id=uuid.uuid4(), full_name="Owner", email=f"lr{uuid.uuid4().hex[:8]}@example.com",
                      phone_number=f"+2317{uuid.uuid4().int % 10**8:08d}", phone_verified_at=datetime.now(timezone.utc).replace(tzinfo=None))
-            o = Organization(name="Check Shop", currency="usd", currency_exponent=2, timezone="Africa/Monrovia",
+            o = Organization(plan="full", name="Check Shop", currency="usd", currency_exponent=2, timezone="Africa/Monrovia",
                              subscription_status="trialing", country="LR")
             db.add_all([u, o]); await db.flush()
             db.add(OrganizationUser(organization_id=o.id, user_id=u.id, is_owner=True))
