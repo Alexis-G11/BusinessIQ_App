@@ -113,7 +113,7 @@ const styles = StyleSheet.create({
   content: { padding: spacing.xl, gap: spacing.md, maxWidth: 1000, width: '100%', alignSelf: 'center', paddingBottom: 60 } as object,
   head: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', gap: spacing.sm },
   title: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text },
-  sub: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 },
+  sub: { fontWeight: fontWeights.semibold, fontSize: fontSizes.md, color: colors.text, marginTop: 4 },
   search: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 12, minHeight: 48 },
   input: { flex: 1, fontSize: 15, color: colors.text, outlineStyle: 'none' } as object,
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: 12, paddingHorizontal: spacing.lg, borderBottomWidth: 1, borderColor: colors.border },

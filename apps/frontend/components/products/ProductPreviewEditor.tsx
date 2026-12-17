@@ -337,7 +337,7 @@ const styles = StyleSheet.create({
   good: { backgroundColor: colors.successBg, borderColor: '#A7E3C0' },
   attention: { backgroundColor: colors.warningBg, borderColor: '#F5D08A' },
   big: { fontSize: 22, fontWeight: fontWeights.bold, color: colors.text },
-  sub: { fontSize: fontSizes.md, color: colors.text, lineHeight: 22 },
+  sub: { fontWeight: fontWeights.semibold, fontSize: fontSizes.md, color: colors.text, lineHeight: 22 },
   small: { fontSize: 13, color: colors.textSecondary, lineHeight: 18 },
   section: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.text },
   note: { flexDirection: 'row', gap: 6, alignItems: 'center' },

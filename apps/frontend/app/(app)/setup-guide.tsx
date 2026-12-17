@@ -231,7 +231,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.lg, gap: spacing.md, maxWidth: 860, width: '100%', alignSelf: 'center' } as any,
   pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text },
-  pageSubtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4, lineHeight: 22 },
+  pageSubtitle: { fontWeight: fontWeights.semibold, fontSize: fontSizes.md, color: colors.text, marginTop: 4, lineHeight: 22 },
   sectionTitle: { fontSize: fontSizes.lg, fontWeight: fontWeights.semibold, color: colors.text, marginTop: spacing.sm },
   cardHead: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm } as any,
   cardTitle: { fontSize: fontSizes.lg, fontWeight: fontWeights.semibold, color: colors.text },

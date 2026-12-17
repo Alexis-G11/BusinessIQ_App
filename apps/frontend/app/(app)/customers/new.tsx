@@ -92,7 +92,7 @@ const styles = StyleSheet.create({
   content: { padding: spacing.xl, gap: spacing.lg, maxWidth: 720 } as any,
   header: { marginBottom: spacing.sm } as any,
   pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
-  pageSubtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 } as any,
+  pageSubtitle: { fontWeight: fontWeights.semibold, fontSize: fontSizes.md, color: colors.text, marginTop: 4 } as any,
   errorBox: { backgroundColor: colors.dangerBg, borderRadius: 8, padding: spacing.md } as any,
   errorText: { color: colors.danger, fontSize: fontSizes.sm } as any,
   row: { flexDirection: 'row', gap: spacing.md } as any,

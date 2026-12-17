@@ -88,6 +88,12 @@ app.add_middleware(
 )
 
 
+from fastapi.exceptions import RequestValidationError
+from app.validation_errors import validation_error_handler
+
+app.add_exception_handler(RequestValidationError, validation_error_handler)
+
+
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     # Log the full error for us; give the caller nothing that leaks internals.

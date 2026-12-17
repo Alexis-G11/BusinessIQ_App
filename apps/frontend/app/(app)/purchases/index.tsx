@@ -91,7 +91,7 @@ const styles = StyleSheet.create({
   content: { padding: spacing.xl, gap: spacing.lg } as any,
   header: { marginBottom: spacing.sm } as any,
   pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
-  pageSubtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 } as any,
+  pageSubtitle: { fontWeight: fontWeights.semibold, fontSize: fontSizes.md, color: colors.text, marginTop: 4 } as any,
   kpiRow: { flexDirection: 'row', gap: spacing.md, flexWrap: 'wrap' } as any,
   kpiCard: { flexGrow: 1, flexShrink: 1, flexBasis: 220, minWidth: 0 } as any,
   kpiLabel: { fontSize: fontSizes.sm, color: colors.textSecondary, fontWeight: fontWeights.medium } as any,

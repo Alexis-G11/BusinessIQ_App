@@ -313,7 +313,7 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.xl, gap: spacing.md, maxWidth: 820, width: '100%', alignSelf: 'center', paddingBottom: 80 } as object,
   title: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text },
-  sub: { fontSize: fontSizes.md, color: colors.textSecondary },
+  sub: { fontWeight: fontWeights.semibold, fontSize: fontSizes.md, color: colors.text },
   section: { gap: spacing.sm },
   h: { fontSize: fontSizes.lg, fontWeight: fontWeights.semibold, color: colors.text },
   pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },

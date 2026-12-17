@@ -237,7 +237,7 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.xl, gap: spacing.md, maxWidth: 1100, width: '100%', alignSelf: 'center', paddingBottom: 60 } as object,
   title: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text },
-  sub: { fontSize: fontSizes.md, color: colors.textSecondary },
+  sub: { fontWeight: fontWeights.semibold, fontSize: fontSizes.md, color: colors.text },
   reports: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   rcard: { flexGrow: 1, flexBasis: 170, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, backgroundColor: colors.surface, gap: 2 },
   rcardOn: { borderColor: colors.primary, borderWidth: 2, backgroundColor: '#F3FBF6' },

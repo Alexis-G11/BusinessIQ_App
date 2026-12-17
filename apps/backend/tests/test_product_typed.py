@@ -41,3 +41,12 @@ def test_labelled_blocks_and_headings_still_work():
 def test_comment_lines_and_empty():
     assert read_typed("# my list\n\n").rows == []
     assert names(read_typed("// shop\nTea, 300")) == ["Tea"]
+
+
+def test_the_official_template_keeps_stock_on_hand():
+    # BusinessIQ's own template calls the column "Stock on hand"; it used to be dropped.
+    from pathlib import Path
+    from app.services.product_reader import read_upload
+    t = Path(__file__).resolve().parents[2] / "frontend/public/templates/businessiq-products-template.xlsx"
+    rows = read_upload(t.name, t.read_bytes()).rows
+    assert rows[0]["opening_stock"] == "40" and rows[0]["reorder_level"] == "10"

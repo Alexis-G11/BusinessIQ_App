@@ -244,7 +244,7 @@ const styles = StyleSheet.create({
   content: { padding: spacing.xl, gap: spacing.md, maxWidth: 1100, width: '100%', alignSelf: 'center', paddingBottom: 60 } as object,
   titleRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', gap: spacing.sm },
   title: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text },
-  sub: { fontSize: fontSizes.md, color: colors.textSecondary },
+  sub: { fontWeight: fontWeights.semibold, fontSize: fontSizes.md, color: colors.text },
   cards: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   kpi: { flexGrow: 1, flexBasis: 170, gap: 2 },
   kpiLabel: { fontSize: 12.5, color: colors.textSecondary },

@@ -143,7 +143,7 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.xl, gap: spacing.md, maxWidth: 900, width: '100%', alignSelf: 'center', paddingBottom: 60 } as object,
   title: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text },
-  sub: { fontSize: fontSizes.md, color: colors.textSecondary },
+  sub: { fontWeight: fontWeights.semibold, fontSize: fontSizes.md, color: colors.text },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   option: { flexGrow: 1, flexBasis: 250, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: spacing.md, gap: 4, backgroundColor: colors.surface },
   optionOn: { borderColor: colors.primary, borderWidth: 2, backgroundColor: '#F3FBF6' },

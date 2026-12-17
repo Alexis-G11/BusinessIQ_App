@@ -148,7 +148,7 @@ const styles = StyleSheet.create({
   content: { padding: spacing.xl, gap: spacing.lg } as any,
   header: { marginBottom: spacing.sm } as any,
   pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
-  pageSubtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 } as any,
+  pageSubtitle: { fontWeight: fontWeights.semibold, fontSize: fontSizes.md, color: colors.text, marginTop: 4 } as any,
   quickActions: {
     flexDirection: 'row',
     gap: spacing.md,

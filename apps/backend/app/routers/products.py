@@ -748,10 +748,18 @@ async def import_products(
             if row.is_active is not None:
                 match.is_active = row.is_active
             if row.opening_stock:
-                warnings.append(ImportRowError(
-                    row_number=row.row_number,
-                    message="stock is not changed for existing products; use a stock count or purchase",
-                ))
+                # A product that was never stocked (still 0, no stock movement at all) takes the file's number as
+                # its opening stock, e.g. a first upload that lost its stock column. Otherwise stock is left alone.
+                never_stocked = (match.stock_quantity or 0) == 0 and not await db.scalar(
+                    select(InventoryTransaction.id).where(InventoryTransaction.product_id == match.id).limit(1))
+                if never_stocked and row.opening_stock > 0:
+                    match.stock_quantity = row.opening_stock
+                    created_products.append((match, row))
+                else:
+                    warnings.append(ImportRowError(
+                        row_number=row.row_number,
+                        message="stock is not changed for products that already have stock; use a stock count or purchase",
+                    ))
             updated += 1
             continue
 

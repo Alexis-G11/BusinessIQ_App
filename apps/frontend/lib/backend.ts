@@ -81,6 +81,23 @@ export interface PublicConfig {
   assistant_enabled: boolean;
 }
 
+/** The server's reason as one sentence. A list of field errors used to show as "[object Object]". */
+export function readableDetail(detail: unknown, status: number): string {
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    const parts = detail.map((d) => {
+      if (typeof d === 'string') return d;
+      const e = d as { loc?: unknown[]; msg?: string };
+      const field = String(e.loc?.filter((x) => typeof x === 'string' && x !== 'body').pop() ?? '').replace(/_/g, ' ');
+      const msg = String(e.msg ?? '').replace(/^Value error, /, '');
+      return field && !msg.toLowerCase().startsWith(field.toLowerCase()) ? `${field[0].toUpperCase()}${field.slice(1)}: ${msg}` : msg;
+    }).filter(Boolean);
+    if (parts.length) return parts.slice(0, 3).join(' ');
+  }
+  if (detail && typeof detail === 'object' && 'message' in detail) return String((detail as { message: unknown }).message);
+  return `Something went wrong (${status}). Please try again.`;
+}
+
 export class BackendError extends Error {
   constructor(message: string, readonly status: number) {
     super(message);
@@ -220,7 +237,7 @@ async function sendRequest<T>(
   }
   if (!response.ok) {
     const detail = typeof result === 'object' && result !== null && 'detail' in result
-      ? String(result.detail)
+      ? readableDetail((result as { detail: unknown }).detail, response.status)
       : `BusinessIQ API request failed (${response.status}).`;
     throw new BackendError(detail, response.status);
   }

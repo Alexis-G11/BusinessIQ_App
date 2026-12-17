@@ -76,7 +76,7 @@ const styles = StyleSheet.create({
   content: { padding: spacing.xl, gap: spacing.lg, maxWidth: 680, width: '100%' } as any,
   header: { marginBottom: spacing.sm } as any,
   pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
-  pageSubtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 } as any,
+  pageSubtitle: { fontWeight: fontWeights.semibold, fontSize: fontSizes.md, color: colors.text, marginTop: 4 } as any,
   optionCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg, padding: spacing.lg } as any,
   locked: { opacity: 0.75 } as any,
   optionIconWrap: { width: 60, height: 60, borderRadius: radius.lg, backgroundColor: colors.mint, alignItems: 'center', justifyContent: 'center' } as any,

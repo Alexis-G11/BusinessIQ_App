@@ -44,6 +44,7 @@ _SYNONYMS = {
                       "priceperunit", "soldat", "sellingcost"],
     "unit": ["unit", "uom", "unitofmeasure", "unitofmeasurement", "measure", "measurement", "units"],
     "opening_stock": ["quantity", "qty", "quantityinstock", "stock", "instock", "openingstock", "qtyinstock",
+                      "stockonhand", "quantityonhand", "currentstock",
                       "stockquantity", "quantityavailable", "available", "onhand", "stocklevel", "count", "qtyonhand"],
     "barcode": ["barcode", "ean", "upc", "barcodenumber", "gtin", "ean13"],
     "sku": ["sku", "itemcode", "productcode", "code", "skucode", "productid", "itemno", "itemnumber", "ref", "reference"],

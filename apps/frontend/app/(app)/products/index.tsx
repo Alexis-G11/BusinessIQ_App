@@ -175,7 +175,7 @@ const styles = StyleSheet.create({
   content: { padding: spacing.xl, gap: spacing.lg } as any,
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 } as any,
   pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
-  pageSubtitle: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 4 } as any,
+  pageSubtitle: { fontWeight: fontWeights.semibold, fontSize: fontSizes.md, color: colors.text, marginTop: 4 } as any,
   searchRow: { flexDirection: 'row', gap: spacing.md } as any,
   searchInputWrap: {
     flex: 1,

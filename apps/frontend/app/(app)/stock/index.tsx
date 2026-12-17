@@ -88,7 +88,7 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.xl, gap: spacing.md, maxWidth: 1100, width: '100%', alignSelf: 'center', paddingBottom: 80 } as object,
   title: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text },
-  sub: { fontSize: fontSizes.md, color: colors.textSecondary },
+  sub: { fontWeight: fontWeights.semibold, fontSize: fontSizes.md, color: colors.text },
   tabs: { flexDirection: 'row', gap: 4, backgroundColor: colors.surfaceAlt, padding: 4, borderRadius: 12, alignSelf: 'flex-start', flexWrap: 'wrap' },
   tab: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingVertical: 9, borderRadius: 9 },
   tabOn: { backgroundColor: colors.surface, boxShadow: '0 1px 3px rgba(16,24,40,.12)' } as object,

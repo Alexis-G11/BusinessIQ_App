@@ -274,7 +274,7 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 },
   headerButtons: { flexDirection: 'row', gap: 8, flexWrap: 'wrap', flexShrink: 1, maxWidth: '100%' } as object,
   pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text },
-  pageSubtitle: { fontSize: fontSizes.sm, color: colors.textSecondary, marginTop: 4, maxWidth: 620, lineHeight: 20 },
+  pageSubtitle: { fontWeight: fontWeights.semibold, fontSize: fontSizes.sm, color: colors.text, marginTop: 4, maxWidth: 620, lineHeight: 20 },
   cards: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
   card: { flexGrow: 1, flexBasis: 200, minWidth: 160, backgroundColor: colors.surface, borderRadius: 10, borderWidth: 1, borderColor: colors.border, padding: spacing.md, gap: 4 } as object,
   cardHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },

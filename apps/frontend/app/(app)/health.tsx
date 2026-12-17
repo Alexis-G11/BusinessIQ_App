@@ -246,7 +246,7 @@ const styles = StyleSheet.create({
   content: { padding: spacing.xl, gap: spacing.md, maxWidth: 1180, width: '100%', alignSelf: 'center', paddingBottom: 60 } as object,
   titleRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, alignItems: 'flex-end' },
   title: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text },
-  sub: { fontSize: fontSizes.md, color: colors.textSecondary, marginTop: 2 },
+  sub: { fontWeight: fontWeights.semibold, fontSize: fontSizes.md, color: colors.text, marginTop: 2 },
   pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   pill: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   pillOn: { backgroundColor: colors.text, borderColor: colors.text },

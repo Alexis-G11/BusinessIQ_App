@@ -68,7 +68,7 @@ export default function ObligationsScreen() {
 
 const styles = StyleSheet.create({
   title: { fontSize: 26, fontWeight: fontWeights.bold, color: colors.text },
-  sub: { fontSize: 15, color: colors.textSecondary },
+  sub: { fontWeight: fontWeights.semibold, fontSize: 15, color: colors.text },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   side: { flexGrow: 1, flexBasis: 260, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: spacing.md, gap: 4, backgroundColor: colors.surface },
   sideOn: { borderColor: colors.primary, borderWidth: 2, backgroundColor: '#F3FBF6' },
