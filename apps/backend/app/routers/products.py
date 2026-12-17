@@ -430,8 +430,8 @@ async def read_product_file(
                " Download a template to see the layout, copy your products into it, and upload it again.")))
     preview = await build_preview(db, ctx.organization_id, ctx.currency_exponent, res.rows) if res.rows else {
         "rows": [], "counts": {"new": 0, "update": 0, "error": 0, "warning": 0}}
-    from app.services.file_check import file_check
-    return {**preview, "file_kind": res.kind, "notes": notes, "unreadable": unreadable[:30], "used_ai": used_ai,
+    from app.services.file_check import file_check, fix_list
+    return {**preview, "file_kind": res.kind, "fixes": fix_list(res, preview.get("rows", [])), "notes": notes, "unreadable": unreadable[:30], "used_ai": used_ai,
             "file_check": file_check(res, preview.get("counts")),
             "columns": {"understood": [{"heading": c["heading"], "as": FIELD_LABELS_OUT.get(c["field"], c["field"])}
                                        for c in res.columns.get("understood", [])],
@@ -561,6 +561,79 @@ async def ai_read_products(
         "reply": clean_text(out.get("reply") or "") or (f"I found {len(raw)} products." if raw else "I couldn't find any products in that."),
         "questions": [clean_text(q) for q in (out.get("questions") or []) if q][:10],
     }
+
+
+class FixFileIn(BaseModel):
+    rows: list[dict] = Field(min_length=1, max_length=5000)   # preview rows: values, found, issues, file_row
+    file_name: str | None = Field(default=None, max_length=200)
+
+
+@router.post("/import/fix-file")
+async def product_fix_file(
+    body: FixFileIn,
+    ctx: OrgContext = Depends(require_permission("products.manage")),
+):
+    """An Excel copy of the uploaded products, laid out like the template, with every cell to fix in red and a
+    "What to fix" column. The owner corrects the red cells and uploads this same file again."""
+    import io as _io
+
+    from openpyxl import Workbook
+    from openpyxl.comments import Comment
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    from app.services.file_check import _how_to_fix
+    from app.services.product_reader import FIELD_LABELS
+
+    cols = ["name", "selling_price", "cost_price", "opening_stock", "unit", "category", "barcode", "sku", "reorder_level", "description"]
+    red, amber = PatternFill("solid", fgColor="FDE2E1"), PatternFill("solid", fgColor="FEF0C7")
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Products"
+    ws.append([FIELD_LABELS[c] for c in cols] + ["What to fix", "Row in your file"])
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    problems = 0
+    for r in body.rows:
+        values, found = r.get("values") or {}, r.get("found") or {}
+        ws.append([found.get(c) or values.get(c) or "" for c in cols] + ["", r.get("file_row") or ""])
+        line = ws.max_row
+        notes = []
+        for issue in r.get("issues") or []:
+            if issue.get("level") == "info" or "already in your products" in str(issue.get("message", "")).lower():
+                continue
+            f = issue.get("field")
+            fix = _how_to_fix(f, str(issue.get("message", "")), str(found.get(f, "")) if f else "", FIELD_LABELS.get(f, "the right column"))
+            notes.append(fix)
+            if f in cols:
+                cell = ws.cell(row=line, column=cols.index(f) + 1)
+                cell.fill = red if issue.get("level") == "error" else amber
+                cell.comment = Comment(fix, "BusinessIQ")
+            problems += 1
+        if notes:
+            note = ws.cell(row=line, column=len(cols) + 1, value=" ".join(dict.fromkeys(notes)))
+            note.alignment = Alignment(wrap_text=True, vertical="top")
+    for col, width in zip("ABCDEFGHIJKL", (32, 14, 14, 14, 10, 18, 16, 12, 13, 24, 60, 10)):
+        ws.column_dimensions[col].width = width
+    ws.freeze_panes = "A2"
+    help_ws = wb.create_sheet("How to fix")
+    for line in [
+        "How to use this file",
+        "1. Cells in red must be fixed. Cells in yellow should be checked. Point at a red cell to read what to change.",
+        "2. The column “What to fix” says the same thing for each product, in plain words.",
+        "3. Fix the cells, save the file, then upload it again in BusinessIQ: Products, Import.",
+        "4. You don't need to delete the “What to fix” and “Row in your file” columns. BusinessIQ ignores them.",
+        "5. To leave a product out, delete its whole row (right-click the row number, Delete).",
+    ]:
+        help_ws.append([line])
+    help_ws["A1"].font = Font(bold=True, size=13)
+    help_ws.column_dimensions["A"].width = 110
+    buf = _io.BytesIO()
+    wb.save(buf)
+    base = (body.file_name or "products").rsplit(".", 1)[0][:60].replace('"', "")
+    return Response(content=buf.getvalue(),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{base} - to fix.xlsx"',
+                             "X-Problems": str(problems)})
 
 
 class ExportRowsIn(BaseModel):

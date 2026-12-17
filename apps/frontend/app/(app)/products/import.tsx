@@ -137,6 +137,7 @@ export default function UploadProductsScreen() {
           }}
           onCancel={() => setPreview(null)}
           cancelLabel={fileName ? 'Choose another file' : 'Back to my list'}
+          fileName={fileName || undefined}
         />
       </ScrollView>
     );

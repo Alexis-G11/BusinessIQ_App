@@ -118,7 +118,7 @@ def test_upload_preview_save_and_reupload(monkeypatch):
                 assert p["counts"] == {"new": 3, "update": 1, "error": 0, "warning": 1}
                 rice_row = p["rows"][0]
                 assert rice_row["status"] == "update" and rice_row["match"]["by"] == "name"
-                assert any("not added" in i["message"] for i in rice_row["issues"])  # stock is never added twice
+                assert any("only used if it has no stock yet" in i["message"] for i in rice_row["issues"])  # stock is never added twice
                 sardines = p["rows"][2]["values"]
                 assert sardines == {**sardines, "selling_price": "1.50", "cost_price": "1.00", "opening_stock": "200", "unit": "Tin"}
 

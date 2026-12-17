@@ -137,7 +137,7 @@ def read_table(rows: list[list], start_row_number: int = 1) -> tuple[list[dict],
                 if not heading:
                     continue
                 if i in mapping:
-                    report["understood"].append({"heading": heading, "field": mapping[i]})
+                    report["understood"].append({"heading": heading, "field": mapping[i], "index": i})
                 elif heading not in report["ignored"]:
                     report["ignored"].append(heading)
         out = []
@@ -445,6 +445,7 @@ def read_pdf(data: bytes) -> ReadResult:
 
 def _renumber(rows: list[dict]) -> None:
     for i, r in enumerate(rows, start=1):
+        r.setdefault("file_row", r.get("row_number"))   # where it is in the owner's file, for "fix row 14"
         r["row_number"] = i
 
 

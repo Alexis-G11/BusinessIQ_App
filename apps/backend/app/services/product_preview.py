@@ -20,6 +20,7 @@ from app.models.product import Product
 from app.services.product_import import RowError, clean_text, normalize_row
 
 _QTY_WITH_UNIT = re.compile(r"^\s*([\d.,\s]+)\s*([A-Za-z][A-Za-z ]{0,20})\s*$")
+_THOUSANDS = re.compile(r"^\s*([\d]+(?:[.,]\d+)?)\s*([kKmM])\s*$")   # "45k" -> 45000, "1.2m" -> 1200000
 _PRICE_TAIL = re.compile(r"\s*(each|per\s+\w+|/\s*\w+|a\s+piece|apiece)\s*$", re.I)
 _PLURALS = {"bags": "bag", "cartons": "carton", "tins": "tin", "packs": "pack", "pieces": "piece", "bottles": "bottle",
             "boxes": "box", "loaves": "loaf", "kgs": "kg", "litres": "litre", "liters": "liter", "sachets": "sachet",
@@ -40,7 +41,12 @@ def tidy(raw: dict) -> dict:
     for f in ("cost_price", "selling_price"):
         v = r.get(f)
         if isinstance(v, str):
-            r[f] = _PRICE_TAIL.sub("", v).strip()
+            v = _PRICE_TAIL.sub("", v).strip()
+            m = _THOUSANDS.match(v)
+            if m:
+                n = Decimal(m.group(1).replace(",", ".")) * (1000 if m.group(2).lower() == "k" else 1_000_000)
+                v = format(n.normalize(), "f")
+            r[f] = v
     if isinstance(r.get("unit"), str):
         u = r["unit"].strip()
         r["unit"] = _PLURALS.get(u.lower(), u)
@@ -105,8 +111,9 @@ async def build_preview(db: AsyncSession, organization_id: uuid.UUID, exponent: 
                 by_bar[p.barcode] = p
             by_id[str(p.id)] = p
 
-    for i, r in enumerate(tidied, start=1):
+    for i, (r, raw) in enumerate(zip(tidied, raw_rows), start=1):
         issues: list[dict] = []
+        file_row = raw.get("file_row") or raw.get("row_number")   # the row in the owner's own file
         r["row_number"] = i
         try:
             row = normalize_row(r, exponent, require_price=False)
@@ -157,7 +164,7 @@ async def build_preview(db: AsyncSession, organization_id: uuid.UUID, exponent: 
                 issues.append({"field": "opening_stock", "level": "warning", "message": "No quantity: it starts with 0 in stock"})
             if match is not None and row.opening_stock:
                 issues.append({"field": "opening_stock", "level": "warning",
-                               "message": "Already in your products, so this quantity is not added. Use Purchases to add stock."})
+                               "message": "Already in your products. This quantity is only used if it has no stock yet; otherwise add stock with Buy more or a stock count."})
         if r.get("source") == "ai":
             issues.append({"field": None, "level": "warning", "message": "Read by AI from unclear text. Check this row."})
 
@@ -178,6 +185,9 @@ async def build_preview(db: AsyncSession, organization_id: uuid.UUID, exponent: 
         status = "error" if any(x["level"] == "error" for x in issues) else ("update" if match else "new")
         rows.append({
             "row_number": i,
+            "file_row": file_row,
+            "found": {f: clean_text(raw.get(f) or "") for f in ("name", "selling_price", "cost_price", "opening_stock",
+                                                                  "barcode", "sku", "unit", "reorder_level") if raw.get(f)},
             "values": values,
             "source": r.get("source") or "file",
             "issues": issues,

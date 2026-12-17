@@ -1346,6 +1346,9 @@ export type PreviewField = 'name' | 'category' | 'cost_price' | 'selling_price' 
 
 export interface PreviewRow {
   row_number: number;
+  /** The row in the owner's own file, and what was written there. */
+  file_row?: number | null;
+  found?: Partial<Record<PreviewField, string>>;
   values: Record<PreviewField, string>;
   source: 'file' | 'typed' | 'ai' | 'chat';
   issues: { field: PreviewField | null; level: 'error' | 'warning'; message: string }[];
@@ -1364,4 +1367,6 @@ export interface ProductPreview {
   /** What was wrong or left out in the uploaded file, most serious first. */
   file_check?: { level: 'error' | 'warning' | 'info'; message: string }[];
   columns?: { understood: { heading: string; as: string }[]; ignored: string[] };
+  /** Exactly what to change in the owner's file: row, column, what was found, and how to fix it. */
+  fixes?: { level: 'error' | 'warning'; row: number | null; column: string | null; heading: string | null; product: string; found: string; problem: string; fix: string }[];
 }

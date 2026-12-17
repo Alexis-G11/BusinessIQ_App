@@ -12,7 +12,7 @@ import { AlertCircle, CheckCircle2, ChevronDown, ChevronUp, Search, Sparkles, Tr
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import {
-  backendProductApi, createIdempotencyKey, type PreviewField, type PreviewRow, type ProductPreview,
+  backendProductApi, createIdempotencyKey, downloadFromApi, type PreviewField, type PreviewRow, type ProductPreview,
 } from '@/lib/backend';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme';
 
@@ -31,13 +31,15 @@ const LOOK = /less than it costs|Read by AI/i;
 export interface SaveResult { created: number; updated: number; failed: number; rows: PreviewRow['values'][]; batches: string[] }
 
 export function ProductPreviewEditor({
-  orgId, initial, source, onSaved, onCancel, cancelLabel = 'Back',
+  orgId, initial, source, onSaved, onCancel, cancelLabel = 'Back', fileName,
 }: {
   orgId: string;
   initial: ProductPreview;
   source: 'file' | 'typed' | 'chat';
   onSaved: (r: SaveResult) => void;
   onCancel: () => void;
+  /** The uploaded file's name, for the "to fix" copy. */
+  fileName?: string;
   cancelLabel?: string;
 }) {
   const [rows, setRows] = useState<Row[]>(() => initial.rows.map((r, i) => ({ ...r, key: `r${i}` })));
@@ -172,12 +174,21 @@ export function ProductPreviewEditor({
               <Text style={[styles.small, { color: colors.text, flex: 1 }]}>{m.message}</Text>
             </View>
           ))}
+          {initial.fixes && initial.fixes.length ? <FixList fixes={initial.fixes} orgId={orgId} rows={initial.rows} fileName={fileName} /> : null}
           {initial.columns && initial.columns.understood.length ? (
             <Text style={styles.small}>
               {`Columns read: ${initial.columns.understood.map((c) => (c.heading.toLowerCase() === c.as.toLowerCase() ? c.heading : `${c.heading} (as ${c.as})`)).join(', ')}.`}
             </Text>
           ) : null}
         </Card>
+      ) : null}
+      {fileName ? (
+        <View style={styles.wrongFile}>
+          <Text style={[styles.small, { color: colors.text, flex: 1 }]}>
+            {`Wrong file? Nothing has been added yet. Tap “${cancelLabel}” below to drop this whole file and pick another. `
+              + 'If you already added a wrong file, open Products and tap “Undo this upload”, or tap Select, tick the products and Remove.'}
+          </Text>
+        </View>
       ) : null}
       {initial.used_ai ? (
         <View style={styles.note}><Sparkles size={14} color={colors.primary} /><Text style={styles.small}>Some lines were hard to read, so AI read them. Please look at those below.</Text></View>
@@ -350,7 +361,52 @@ function FullList({ rows, onEdit, onRemove }: { rows: Row[]; onEdit: (k: string,
   );
 }
 
+function FixList({ fixes, orgId, rows, fileName }: { fixes: NonNullable<ProductPreview['fixes']>; orgId: string; rows: ProductPreview['rows']; fileName?: string }) {
+  const [all, setAll] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const shown = all ? fixes : fixes.slice(0, 15);
+  const download = async () => {
+    setBusy(true); setErr(null);
+    try {
+      const base = (fileName || 'products').replace(/\.[^.]+$/, '');
+      await downloadFromApi('/products/import/fix-file', orgId, { rows, file_name: fileName }, `${base} - to fix.xlsx`);
+    } catch (e) { setErr(e instanceof Error ? e.message : 'Could not make the file.'); }
+    finally { setBusy(false); }
+  };
+  return (
+    <View style={{ gap: 6 }}>
+      <Text style={styles.fixTitle}>{`What to change in your file (${fixes.length.toLocaleString()})`}</Text>
+      {shown.map((f, i) => (
+        <View key={i} style={styles.fixRow}>
+          <Text style={[styles.fixWhere, { color: f.level === 'error' ? '#B42318' : '#B54708' }]}>
+            {[f.row ? `Row ${f.row}` : null, f.column ? `column ${f.column}` : null].filter(Boolean).join(', ') || 'In the list'}
+          </Text>
+          <View style={{ flex: 1, minWidth: 220, gap: 2 }}>
+            <Text style={[styles.small, { color: colors.text, fontWeight: fontWeights.semibold }]}>
+              {[f.product, f.heading ? `“${f.heading}”` : null, f.found ? `has “${f.found}”` : null].filter(Boolean).join(' · ')}
+            </Text>
+            <Text style={[styles.small, { color: colors.text }]}>{f.fix}</Text>
+          </View>
+        </View>
+      ))}
+      {fixes.length > 15 ? <Button label={all ? 'Show fewer' : `Show all ${fixes.length.toLocaleString()}`} variant="ghost" size="sm" onPress={() => setAll((v) => !v)} /> : null}
+      {Platform.OS === 'web' ? (
+        <View style={{ gap: 4 }}>
+          <Button label="Download your list with the problems marked in red (Excel)" variant="outline" size="sm" loading={busy} onPress={() => { void download(); }} />
+          <Text style={styles.small}>Fix the red cells in Excel, save, and upload that file again. Or fix the products right here below.</Text>
+          {err ? <Text style={[styles.small, { color: colors.danger }]}>{err}</Text> : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  fixTitle: { fontSize: 14.5, fontWeight: fontWeights.semibold, color: colors.text, marginTop: 4 },
+  fixRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingVertical: 6, borderTopWidth: 1, borderColor: colors.border },
+  fixWhere: { width: 120, fontSize: 13, fontWeight: fontWeights.bold },
+  wrongFile: { flexDirection: 'row', backgroundColor: colors.surfaceAlt, borderRadius: 8, padding: spacing.sm },
   headline: { flexDirection: 'row', gap: spacing.md, alignItems: 'center', borderWidth: 1 } as object,
   good: { backgroundColor: colors.successBg, borderColor: '#A7E3C0' },
   attention: { backgroundColor: colors.warningBg, borderColor: '#F5D08A' },
