@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TextInput, RefreshControl } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TextInput, RefreshControl, Pressable } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useBusiness } from '@/context/BusinessContext';
 import { useCurrencies } from '@/hooks/useCurrencies';
@@ -14,7 +14,8 @@ import { Button } from '@/components/ui/Button';
 import { LoadingState, EmptyState, ErrorState } from '@/components/ui/States';
 import { formatCurrency } from '@/lib/format';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
-import { Plus, Search, Package, AlertTriangle, FileSpreadsheet } from 'lucide-react-native';
+import { Plus, Search, Package, AlertTriangle, FileSpreadsheet, Check, Trash2 } from 'lucide-react-native';
+import { UndoUpload, readLastUpload, type LastUpload } from '@/components/products/UndoUpload';
 
 const PAGE = 100;
 
@@ -32,6 +33,27 @@ export default function ProductsScreen() {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirm, setConfirm] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [removeMsg, setRemoveMsg] = useState<string | null>(null);
+  const [lastUpload, setLastUpload] = useState<LastUpload | null>(null);
+  useEffect(() => { if (currentBusiness) setLastUpload(readLastUpload(currentBusiness.id)); }, [currentBusiness]);
+  const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const stopSelecting = () => { setSelecting(false); setSelected(new Set()); setConfirm(false); };
+  const removeSelected = async () => {
+    if (!currentBusiness || !selected.size) return;
+    setRemoving(true); setRemoveMsg(null);
+    try {
+      const r = await backendProductApi.remove(currentBusiness.id, { product_ids: [...selected] });
+      setRemoveMsg(`${r.deleted.toLocaleString()} product${r.deleted === 1 ? '' : 's'} removed.` + (r.archived
+        ? ` ${r.archived} already had sales, deliveries or counts, so ${r.archived === 1 ? 'it was' : 'they were'} hidden instead to keep your records right.` : ''));
+      stopSelecting();
+      await refetch();
+    } catch (e) { setRemoveMsg(e instanceof Error ? e.message : 'Could not remove them.'); }
+    finally { setRemoving(false); }
+  };
 
   // Debounce typing so each keystroke doesn't hit the server.
   useEffect(() => {
@@ -92,11 +114,36 @@ export default function ProductsScreen() {
           <Text style={styles.pageTitle}>Products & Services</Text>
           <Text style={styles.pageSubtitle}>{total === null ? `${products.length} shown` : `${total.toLocaleString()} products`}</Text>
         </View>
-        <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+        <View style={{ flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' }}>
+          {products.length ? <Button label={selecting ? 'Cancel' : 'Select'} variant="ghost" onPress={() => (selecting ? stopSelecting() : setSelecting(true))} /> : null}
           <Button label="Import" variant="outline" onPress={() => router.push('/(app)/products/import' as any)} leftIcon={<FileSpreadsheet size={18} color={colors.primary} />} />
           <Button label="Add product" onPress={() => router.push('/(app)/products/add' as any)} leftIcon={<Plus size={18} color={colors.textInverse} />} />
         </View>
       </View>
+
+      {lastUpload && currentBusiness ? (
+        <UndoUpload org={currentBusiness.id} upload={lastUpload} compact onDone={() => { void refetch(); }} />
+      ) : null}
+      {removeMsg ? <Text style={styles.removeMsg}>{removeMsg}</Text> : null}
+      {selecting ? (
+        <View style={styles.selectBar}>
+          <Text style={styles.selectText}>{selected.size ? `${selected.size.toLocaleString()} selected` : 'Tap products to select them'}</Text>
+          <Button label={`Select all ${products.length.toLocaleString()} shown`} variant="ghost" size="sm" onPress={() => setSelected(new Set(products.map((p) => p.id)))} />
+          {selected.size ? <Button label="Clear" variant="ghost" size="sm" onPress={() => setSelected(new Set())} /> : null}
+          {selected.size && !confirm ? (
+            <Button label={`Remove ${selected.size.toLocaleString()}`} size="sm" variant="outline" onPress={() => setConfirm(true)} leftIcon={<Trash2 size={15} color={colors.danger} />} />
+          ) : null}
+          {confirm ? (
+            <View style={styles.confirm}>
+              <Text style={styles.selectText}>{`Remove ${selected.size.toLocaleString()} product${selected.size === 1 ? '' : 's'}? Products never sold are deleted. Products with sales are hidden instead, so your records stay right.`}</Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <Button label="Yes, remove" size="sm" loading={removing} onPress={() => { void removeSelected(); }} />
+                <Button label="Keep them" size="sm" variant="ghost" onPress={() => setConfirm(false)} />
+              </View>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
 
       <View style={styles.searchRow}>
         <View style={styles.searchInputWrap}>
@@ -132,9 +179,17 @@ export default function ProductsScreen() {
             const isLowStock = Number(product.stock_quantity) <= Number(product.reorder_threshold);
             const isOutOfStock = Number(product.stock_quantity) <= 0;
             return (
-              <TableRow key={product.id} onPress={() => router.push(`/(app)/products/${product.id}` as any)}>
+              <TableRow key={product.id} onPress={() => (selecting ? toggle(product.id) : router.push(`/(app)/products/${product.id}` as any))}>
                 <Cell flex={2} phone="title">
-                  <Text style={styles.productName} numberOfLines={2}>{product.name}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    {selecting ? (
+                      <Pressable onPress={() => toggle(product.id)} accessibilityRole="checkbox" accessibilityState={{ checked: selected.has(product.id) }}
+                        style={[styles.box, selected.has(product.id) && styles.boxOn]}>
+                        {selected.has(product.id) ? <Check size={14} color="#fff" /> : null}
+                      </Pressable>
+                    ) : null}
+                    <Text style={[styles.productName, { flexShrink: 1 }]} numberOfLines={2}>{product.name}</Text>
+                  </View>
                   {product.sku ? <Text style={styles.productSku}>SKU: {product.sku}</Text> : null}
                 </Cell>
                 <Cell flex={1.3} align="right" phone="figure">
@@ -173,6 +228,12 @@ export default function ProductsScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background } as any,
   content: { padding: spacing.xl, gap: spacing.lg } as any,
+  selectBar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: spacing.sm },
+  selectText: { fontSize: 14, color: colors.text, fontWeight: fontWeights.medium },
+  confirm: { width: '100%', gap: 8, backgroundColor: '#FEF3F2', borderRadius: 8, padding: spacing.sm },
+  removeMsg: { fontSize: 14, color: colors.success, fontWeight: fontWeights.medium },
+  box: { width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: colors.borderDark, alignItems: 'center', justifyContent: 'center' },
+  boxOn: { backgroundColor: colors.primary, borderColor: colors.primary },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 } as any,
   pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
   pageSubtitle: { fontWeight: fontWeights.semibold, fontSize: fontSizes.md, color: colors.text, marginTop: 4 } as any,

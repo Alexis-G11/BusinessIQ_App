@@ -28,7 +28,7 @@ const NUMERIC: PreviewField[] = ['selling_price', 'cost_price', 'opening_stock',
 // Notes worth a look even though they don't stop saving. The rest are summed up in one line.
 const LOOK = /less than it costs|Read by AI/i;
 
-export interface SaveResult { created: number; updated: number; failed: number; rows: PreviewRow['values'][] }
+export interface SaveResult { created: number; updated: number; failed: number; rows: PreviewRow['values'][]; batches: string[] }
 
 export function ProductPreviewEditor({
   orgId, initial, source, onSaved, onCancel, cancelLabel = 'Back',
@@ -126,7 +126,7 @@ export function ProductPreviewEditor({
         updated += res.updated;
         failed += res.errors.length;
       }
-      onSaved({ created, updated, failed, rows: ready.map((r) => r.values) });
+      onSaved({ created, updated, failed, rows: ready.map((r) => r.values), batches: batchKeys.current.filter(Boolean) });
     } catch (e) {
       setError(`${e instanceof Error ? e.message : 'Adding stopped.'} Nothing is added twice: tap the button again to finish.`);
     } finally {

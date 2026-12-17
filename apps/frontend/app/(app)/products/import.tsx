@@ -7,6 +7,7 @@ import { useBusiness } from '@/context/BusinessContext';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { ProductPreviewEditor, type SaveResult } from '@/components/products/ProductPreviewEditor';
+import { UndoUpload, rememberUpload } from '@/components/products/UndoUpload';
 import { backendProductApi, type ProductPreview } from '@/lib/backend';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme';
 
@@ -108,6 +109,9 @@ export default function UploadProductsScreen() {
             {`${done.created.toLocaleString()} new product${done.created === 1 ? '' : 's'} added${done.updated ? `, ${done.updated.toLocaleString()} updated` : ''}.`}
             {done.failed ? ` ${done.failed} could not be saved: open Products to add them by hand.` : ''}
           </Text>
+          {done.created && currentBusiness ? (
+            <UndoUpload org={currentBusiness.id} upload={{ batches: done.batches, created: done.created, at: new Date().toISOString(), name: fileName || null }} />
+          ) : null}
           <View style={styles.row}>
             <Button label="See my products" onPress={() => router.replace('/(app)/products' as never)} />
             <Button label="Add more products" variant="outline" onPress={() => { setDone(null); setPreview(null); }} />
@@ -126,7 +130,11 @@ export default function UploadProductsScreen() {
           orgId={currentBusiness.id}
           initial={preview}
           source={fileName ? 'file' : 'typed'}
-          onSaved={(r) => { if (!fileName) changeText(''); setDone(r); }}
+          onSaved={(r) => {
+            if (!fileName) changeText('');
+            setDone(r);
+            if (currentBusiness) rememberUpload(currentBusiness.id, { batches: r.batches, created: r.created, at: new Date().toISOString(), name: fileName || null });
+          }}
           onCancel={() => setPreview(null)}
           cancelLabel={fileName ? 'Choose another file' : 'Back to my list'}
         />

@@ -18,7 +18,7 @@ from app.database import get_db
 from app.models.inventory import InventoryTransaction
 from app.models.product import Product, ProductCategory
 from app.models.supplier import Supplier
-from app.models.accounting import Account
+from app.models.accounting import Account, JournalLine
 from app.models.organization import Organization
 from app.money import validate_currency_precision
 from app.services.currency import Converter
@@ -358,6 +358,7 @@ class ImportBatchOut(BaseModel):
     warnings: list[ImportRowError]
     opening_stock_units: int
     opening_stock_value_cents: int
+    batch_id: str | None = None   # pass to POST /products/remove to undo this upload
 
 
 def _row_key(batch_key: str, row: ImportRow) -> str:
@@ -856,6 +857,7 @@ async def import_products(
         warnings=warnings,
         opening_stock_units=sum(r.opening_stock for _, r in stock_rows),
         opening_stock_value_cents=value_cents,
+        batch_id=idempotency_key,
     )
 
 
@@ -907,6 +909,80 @@ async def update_product(
     await db.commit()
     await db.refresh(product)
     return product
+
+
+class RemoveProductsIn(BaseModel):
+    product_ids: list[uuid.UUID] = Field(default_factory=list, max_length=5000)
+    batch_id: str | None = Field(default=None, max_length=100)   # undo one upload
+
+
+@router.post("/remove")
+async def remove_products(
+    body: RemoveProductsIn,
+    ctx: OrgContext = Depends(require_permission("products.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Remove products, e.g. a wrong file that was uploaded.
+
+    A product that was never sold, bought, ordered or counted is deleted completely, and its opening stock is taken
+    back out of the books with one reversing entry. A product with history is hidden instead (archived), so past
+    sales and reports stay right."""
+    from app.models.purchases import PurchaseItem
+    from app.models.sales import SaleItem
+    from app.models.stock_orders import StockOrderItem
+
+    stmt = select(Product).where(Product.organization_id == ctx.organization_id)
+    if body.batch_id:
+        stmt = stmt.where(Product.idempotency_key.startswith(f"import:{body.batch_id}:", autoescape=True))
+    elif body.product_ids:
+        stmt = stmt.where(Product.id.in_(body.product_ids))
+    else:
+        raise HTTPException(status_code=422, detail="Choose the products to remove.")
+    products = (await db.execute(stmt.with_for_update())).scalars().all()
+    if not products:
+        raise HTTPException(status_code=404, detail="Those products were not found. They may have been removed already.")
+
+    ids = [p.id for p in products]
+
+    async def used(model, col) -> set:
+        return set((await db.execute(select(col).where(col.in_(ids)).distinct())).scalars().all())
+
+    with_history = (await used(SaleItem, SaleItem.product_id)) | (await used(PurchaseItem, PurchaseItem.product_id)) \
+        | (await used(StockOrderItem, StockOrderItem.product_id)) | (await used(JournalLine, JournalLine.product_id))
+    moved = set((await db.execute(select(InventoryTransaction.product_id).where(
+        InventoryTransaction.product_id.in_(ids), InventoryTransaction.movement_type != "opening_balance").distinct())).scalars().all())
+    with_history |= moved
+
+    deleted, archived, kept_names, value_cents = 0, 0, [], 0
+    for p in products:
+        if p.id in with_history:
+            if p.is_active:
+                p.is_active = False
+                archived += 1
+                kept_names.append(p.name)
+            continue
+        value_cents += max(0, int(p.stock_quantity or 0)) * int(p.cost_price_cents or 0)
+        await db.execute(InventoryTransaction.__table__.delete().where(InventoryTransaction.product_id == p.id))
+        await db.delete(p)
+        deleted += 1
+
+    if value_cents > 0:   # take the removed opening stock back out: Owner capital / Inventory
+        accounts = dict((await db.execute(select(Account.account_code, Account.id).where(
+            Account.organization_id == ctx.organization_id, Account.account_code.in_(["1200", "3000"])))).all())
+        org = await db.get(Organization, ctx.organization_id)
+        amount = Decimal(value_cents) / Decimal(100)
+        await create_and_post_journal_entry(
+            db, ctx.organization_id, datetime.now(ZoneInfo(org.timezone or "UTC")).date(),
+            [JournalLineInput(account_id=accounts["3000"], debit=amount, description="Opening stock removed"),
+             JournalLineInput(account_id=accounts["1200"], credit=amount, description="Opening stock removed")],
+            description=f"Removed {deleted} product{'s' if deleted != 1 else ''} added by mistake",
+            source_type="opening_stock", posted_by=ctx.user.id, commit=False)
+    record_audit_event(db, organization_id=ctx.organization_id, actor_user_id=ctx.user.id, action="products.removed",
+                       target_type="product", target_id=None,
+                       details={"deleted": deleted, "archived": archived, "batch_id": body.batch_id})
+    await db.commit()
+    return {"deleted": deleted, "archived": archived, "kept_names": kept_names[:20],
+            "stock_value_removed_cents": value_cents}
 
 
 @router.delete("/{product_id}", status_code=204)

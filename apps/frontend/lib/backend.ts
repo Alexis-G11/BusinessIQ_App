@@ -593,6 +593,11 @@ export const backendProductApi = {
       method: 'POST', organizationId, idempotencyKey, body: { rows, mode, price_currency: priceCurrency, source },
     });
   },
+  /** Remove products: a whole upload (batch_id) or chosen ones. Never-used products are deleted, others hidden. */
+  remove(organizationId: string, body: { batch_id?: string; product_ids?: string[] }):
+    Promise<{ deleted: number; archived: number; kept_names: string[]; stock_value_removed_cents: number }> {
+    return backendRequest('/products/remove', { method: 'POST', organizationId, body });
+  },
   /** Read a list typed in BusinessIQ, one product per line. Nothing is saved. */
   readTyped(organizationId: string, text: string): Promise<ProductPreview> {
     return backendRequest('/products/import/typed', { method: 'POST', organizationId, body: { text } });
