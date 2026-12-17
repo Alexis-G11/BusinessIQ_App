@@ -10,7 +10,6 @@ import { emitDataChanged } from '@/lib/events';
 import { Button } from '@/components/ui/Button';
 import { colors, fontWeights, spacing } from '@/theme';
 
-const RECENT_DAYS = 7;   // the newest upload is shown open for a week; older ones sit under "Your uploads"
 
 function what(u: ProductUpload): string {
   if (u.file_name) return `from “${u.file_name}”`;
@@ -85,7 +84,7 @@ export function UndoUpload({ org, upload, compact, onDone }: { org: string; uplo
   );
 }
 
-/** For the Products page: the newest upload (if recent) with its undo, and all earlier uploads one tap away. */
+/** For the Products page: the newest upload with its undo, and all earlier uploads one tap away. */
 export function RecentUploads({ org, onDone }: { org: string; onDone?: () => void }) {
   const [uploads, setUploads] = useState<ProductUpload[] | null>(null);
   const [open, setOpen] = useState(false);
@@ -96,16 +95,15 @@ export function RecentUploads({ org, onDone }: { org: string; onDone?: () => voi
   if (!uploads || !uploads.length) return null;
 
   const newest = uploads[0];
-  const recent = Date.now() - new Date(newest.at).getTime() < RECENT_DAYS * 24 * 3600 * 1000;
-  const rest = recent ? uploads.slice(1) : uploads;
+  const rest = uploads.slice(1);   // the newest upload is always shown open, with its undo button
   const done = () => { onDone?.(); };
   return (
     <View style={{ gap: spacing.sm }}>
-      {recent ? <UndoUpload key={newest.batches[0]} org={org} upload={newest} compact onDone={done} /> : null}
+      <UndoUpload key={newest.batches[0]} org={org} upload={newest} compact onDone={done} />
       {rest.length ? (
         <View style={{ gap: spacing.sm }}>
           <Pressable onPress={() => setOpen((v) => !v)} style={styles.toggle} accessibilityRole="button">
-            <Text style={styles.toggleText}>{`${recent ? 'Earlier uploads' : 'Your uploads'} (${rest.length})`}</Text>
+            <Text style={styles.toggleText}>{`Earlier uploads (${rest.length})`}</Text>
             {open ? <ChevronUp size={16} color={colors.textSecondary} /> : <ChevronDown size={16} color={colors.textSecondary} />}
           </Pressable>
           {open ? rest.map((u) => <UndoUpload key={u.batches[0]} org={org} upload={u} compact onDone={done} />) : null}
