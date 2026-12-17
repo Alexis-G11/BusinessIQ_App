@@ -378,6 +378,9 @@ class PreviewRowsIn(BaseModel):
     rows: list[dict] = Field(min_length=1, max_length=5000)
 
 
+from app.services.product_reader import FIELD_LABELS as FIELD_LABELS_OUT  # noqa: E402
+
+
 @router.post("/import/read")
 async def read_product_file(
     file: UploadFile = File(...),
@@ -418,12 +421,20 @@ async def read_product_file(
         unreadable = ["This PDF is a picture (scanned), so its text can't be read. Upload the Word or Excel file it came from, or type the list in BusinessIQ."]
 
     if not res.rows and not unreadable:
+        seen = res.columns.get("ignored", []) or res.columns.get("headings_not_found", [])
         raise HTTPException(status_code=422, detail=(
-            "No products were found in this file. Each product needs at least a name. "
-            "Download a template to see the layout BusinessIQ reads."))
+            "No products were found in this file. BusinessIQ looks for a heading row with at least a “Product name” "
+            "column and a “Selling price” column, then one product per row under it."
+            + (f" Your file's headings were: {', '.join(seen[:8])}. Rename them to match the template." if seen else
+               " Download a template to see the layout, copy your products into it, and upload it again.")))
     preview = await build_preview(db, ctx.organization_id, ctx.currency_exponent, res.rows) if res.rows else {
         "rows": [], "counts": {"new": 0, "update": 0, "error": 0, "warning": 0}}
-    return {**preview, "file_kind": res.kind, "notes": notes, "unreadable": unreadable[:30], "used_ai": used_ai}
+    from app.services.file_check import file_check
+    return {**preview, "file_kind": res.kind, "notes": notes, "unreadable": unreadable[:30], "used_ai": used_ai,
+            "file_check": file_check(res, preview.get("counts")),
+            "columns": {"understood": [{"heading": c["heading"], "as": FIELD_LABELS_OUT.get(c["field"], c["field"])}
+                                       for c in res.columns.get("understood", [])],
+                        "ignored": res.columns.get("ignored", [])}}
 
 
 class TypedListIn(BaseModel):

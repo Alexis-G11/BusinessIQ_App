@@ -155,12 +155,30 @@ export function ProductPreviewEditor({
             {allGood
               ? 'Everything looks right.'
               : `${n(ready.length, 'other product')} ${ready.length === 1 ? 'is' : 'are'} ready. Fix the ones below, or leave them out.`}
-            {updates ? ` ${n(updates, 'product')} you already have: their details are updated, their stock stays the same.` : ''}
+            {updates ? ` ${n(updates, 'product')} you already have: their details are updated; their stock only changes if they have none yet.` : ''}
           </Text>
           {checking ? <Text style={styles.small}>Checking…</Text> : null}
         </View>
       </Card>
 
+      {initial.file_check && initial.file_check.length ? (
+        <Card style={{ gap: 8 }}>
+          <Text style={styles.checkTitle}>Check your file</Text>
+          {initial.file_check.map((m, i) => (
+            <View key={i} style={[styles.checkRow, { backgroundColor: m.level === 'error' ? '#FEF3F2' : m.level === 'warning' ? colors.warningBg : colors.surfaceAlt }]}>
+              <Text style={[styles.checkLevel, { color: m.level === 'error' ? '#B42318' : m.level === 'warning' ? '#B54708' : colors.textSecondary }]}>
+                {m.level === 'error' ? 'Must fix' : m.level === 'warning' ? 'Please check' : 'Good to know'}
+              </Text>
+              <Text style={[styles.small, { color: colors.text, flex: 1 }]}>{m.message}</Text>
+            </View>
+          ))}
+          {initial.columns && initial.columns.understood.length ? (
+            <Text style={styles.small}>
+              {`Columns read: ${initial.columns.understood.map((c) => (c.heading.toLowerCase() === c.as.toLowerCase() ? c.heading : `${c.heading} (as ${c.as})`)).join(', ')}.`}
+            </Text>
+          ) : null}
+        </Card>
+      ) : null}
       {initial.used_ai ? (
         <View style={styles.note}><Sparkles size={14} color={colors.primary} /><Text style={styles.small}>Some lines were hard to read, so AI read them. Please look at those below.</Text></View>
       ) : null}
@@ -341,6 +359,9 @@ const styles = StyleSheet.create({
   small: { fontSize: 13, color: colors.textSecondary, lineHeight: 18 },
   section: { fontSize: fontSizes.md, fontWeight: fontWeights.semibold, color: colors.text },
   note: { flexDirection: 'row', gap: 6, alignItems: 'center' },
+  checkTitle: { fontSize: 16, fontWeight: fontWeights.semibold, color: colors.text },
+  checkRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, padding: 10, borderRadius: 8, alignItems: 'flex-start' },
+  checkLevel: { fontSize: 12.5, fontWeight: fontWeights.bold, width: 92 },
   unreadable: { backgroundColor: colors.warningBg, borderRadius: 8, padding: spacing.sm, gap: 2 },
   unreadTitle: { fontSize: fontSizes.sm, fontWeight: fontWeights.semibold, color: colors.text },
   card: { backgroundColor: colors.surface, borderWidth: 1, borderRadius: 12, padding: spacing.md, gap: 8 },

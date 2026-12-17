@@ -21,6 +21,8 @@ from __future__ import annotations
 import csv
 import io
 import logging
+import contextvars
+import difflib
 import re
 import zipfile
 from dataclasses import dataclass, field
@@ -32,7 +34,7 @@ logger = logging.getLogger(__name__)
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_ROWS = 5000
 FIELDS = ("name", "category", "cost_price", "selling_price", "unit", "opening_stock", "barcode", "sku",
-          "reorder_level", "description")
+          "reorder_level", "description", "active")
 
 # Headings and labels people use, by field (compared without spaces, case or punctuation).
 _SYNONYMS = {
@@ -44,12 +46,13 @@ _SYNONYMS = {
                       "priceperunit", "soldat", "sellingcost"],
     "unit": ["unit", "uom", "unitofmeasure", "unitofmeasurement", "measure", "measurement", "units"],
     "opening_stock": ["quantity", "qty", "quantityinstock", "stock", "instock", "openingstock", "qtyinstock",
-                      "stockonhand", "quantityonhand", "currentstock",
+                      "stockonhand", "quantityonhand", "currentstock", "qtyavail", "qtyavailable", "availablestock", "stockleft",
                       "stockquantity", "quantityavailable", "available", "onhand", "stocklevel", "count", "qtyonhand"],
     "barcode": ["barcode", "ean", "upc", "barcodenumber", "gtin", "ean13"],
     "sku": ["sku", "itemcode", "productcode", "code", "skucode", "productid", "itemno", "itemnumber", "ref", "reference"],
     "reorder_level": ["reorderlevel", "reorder", "minimum", "minstock", "minimumstock", "reorderpoint", "alertlevel", "lowstock"],
     "description": ["description", "details", "notes", "note", "remarks"],
+    "active": ["active", "isactive", "enabled", "inuse"],
 }
 _LOOKUP = {syn: f for f, syns in _SYNONYMS.items() for syn in syns}
 # "Product description" is a name when there is no other name column; handled in _map_headings.
@@ -67,12 +70,38 @@ def field_for(label: str) -> str | None:
         return _LOOKUP[k]
     # "Selling Price (RWF)", "Quantity in stock (bags)"
     k2 = _key(re.sub(r"\(.*?\)", "", label))
-    return _LOOKUP.get(k2)
+    if k2 in _LOOKUP:
+        return _LOOKUP[k2]
+    # Small spelling mistakes: "Sellng price", "Quantitty", "Barcod"
+    close = difflib.get_close_matches(k2 or k, [s for s in _LOOKUP if len(s) >= 5], n=1, cutoff=0.86)
+    return _LOOKUP[close[0]] if close else None
+
+
+FIELD_LABELS = {"name": "Product name", "category": "Category", "cost_price": "Cost price", "selling_price": "Selling price",
+                "unit": "Unit", "opening_stock": "Stock on hand", "barcode": "Barcode", "sku": "SKU",
+                "reorder_level": "Reorder level", "description": "Description", "active": "Active"}
+
+
+def guess_field(label: str) -> str | None:
+    """For a heading that was NOT understood: the column it most likely meant, to suggest a new name."""
+    k = _key(re.sub(r"\(.*?\)", "", label)) or _key(label)
+    if not k:
+        return None
+    for syn, f in sorted(_LOOKUP.items(), key=lambda x: -len(x[0])):   # "Total stock left" contains "stock"
+        if len(syn) >= 4 and syn in k:
+            return f
+    close = difflib.get_close_matches(k, list(_LOOKUP), n=1, cutoff=0.6)
+    return _LOOKUP[close[0]] if close else None
+
+
+# Filled by read_table while one file is read, so read_upload can report which columns were used.
+_COLUMNS: contextvars.ContextVar[dict | None] = contextvars.ContextVar("product_columns", default=None)
 
 
 @dataclass
 class ReadResult:
     rows: list[dict] = field(default_factory=list)       # raw text values by field, plus row_number and source
+    columns: dict = field(default_factory=lambda: {"understood": [], "ignored": []})  # headings, for the file check
     unreadable: list[str] = field(default_factory=list)  # text the rules could not place
     notes: list[str] = field(default_factory=list)
     kind: str = ""
@@ -101,6 +130,16 @@ def read_table(rows: list[list], start_row_number: int = 1) -> tuple[list[dict],
         mapping = _map_headings(cells)
         if mapping is None:
             continue
+        report = _COLUMNS.get()
+        if report is not None:
+            for i, c in enumerate(cells):
+                heading = clean_text(c) if c is not None else ""
+                if not heading:
+                    continue
+                if i in mapping:
+                    report["understood"].append({"heading": heading, "field": mapping[i]})
+                elif heading not in report["ignored"]:
+                    report["ignored"].append(heading)
         out = []
         for offset, cells in enumerate(rows[h + 1:], start=h + 2):
             rec = {}
@@ -112,6 +151,14 @@ def read_table(rows: list[list], start_row_number: int = 1) -> tuple[list[dict],
                 rec["source"] = "file"
                 out.append(rec)
         return out, True
+    # No heading row was recognised: remember the first row that looks like headings, to explain why.
+    report = _COLUMNS.get()
+    if report is not None and not report["understood"] and not report.get("headings_not_found"):
+        for cells in rows[:15]:
+            texts = [clean_text(c) for c in cells if c is not None and clean_text(c)]
+            if len(texts) >= 2 and sum(not re.fullmatch(r"[\d.,\s]+", t) for t in texts) >= 2:
+                report["headings_not_found"] = texts[:12]
+                break
     return [], False
 
 
@@ -402,6 +449,16 @@ def _renumber(rows: list[dict]) -> None:
 
 
 def read_upload(filename: str, data: bytes) -> ReadResult:
+    token = _COLUMNS.set({"understood": [], "ignored": []})
+    try:
+        res = _read_upload(filename, data)
+        res.columns = _COLUMNS.get() or res.columns
+        return res
+    finally:
+        _COLUMNS.reset(token)
+
+
+def _read_upload(filename: str, data: bytes) -> ReadResult:
     name = (filename or "").lower()
     if len(data) > MAX_FILE_BYTES:
         raise ValueError("This file is larger than 10 MB. Split the list into smaller files.")

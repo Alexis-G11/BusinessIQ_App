@@ -1356,4 +1356,7 @@ export interface ProductPreview {
   notes?: string[];
   unreadable?: string[];
   used_ai?: boolean;
+  /** What was wrong or left out in the uploaded file, most serious first. */
+  file_check?: { level: 'error' | 'warning' | 'info'; message: string }[];
+  columns?: { understood: { heading: string; as: string }[]; ignored: string[] };
 }
