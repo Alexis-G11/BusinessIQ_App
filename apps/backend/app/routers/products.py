@@ -342,6 +342,9 @@ class ImportBatchIn(BaseModel):
     # cost prices are converted to the main currency at today's rate.
     price_currency: str | None = Field(default=None, max_length=3)
     rows: list[ImportRowIn] = Field(min_length=1, max_length=MAX_BATCH)
+    # A big file is saved in several batches. They share one upload_id so "Undo this whole file" removes all of them.
+    upload_id: str | None = Field(default=None, max_length=64)
+    file_name: str | None = Field(default=None, max_length=200)
 
 
 class ImportRowError(BaseModel):
@@ -910,6 +913,9 @@ async def import_products(
                 "updated": updated,
                 "source": body.source,
                 "opening_stock_units": sum(r.opening_stock for _, r in stock_rows),
+                "batch": idempotency_key,
+                "upload_id": body.upload_id,
+                "file_name": (body.file_name or "")[:200] or None,
             },
         )
     try:
@@ -932,6 +938,63 @@ async def import_products(
         opening_stock_value_cents=value_cents,
         batch_id=idempotency_key,
     )
+
+
+@router.get("/uploads")
+async def list_uploads(
+    ctx: OrgContext = Depends(require_permission("products.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """The product lists added recently (files, typed lists, AI), newest first, each with how many of its products
+    are still in BusinessIQ, so the owner can undo a whole file in one tap, from any phone or computer."""
+    from app.models.audit import OrganizationAuditEvent
+
+    batch = func.regexp_replace(Product.idempotency_key, r"^import:(.*):[0-9]+$", r"\1")
+    rows = (await db.execute(
+        select(batch.label("batch"), func.count().label("n"), func.min(Product.created_at).label("first"),
+               func.max(Product.created_at).label("last"))
+        .where(Product.organization_id == ctx.organization_id, Product.is_active.is_(True),
+               Product.idempotency_key.like("import:%"))
+        .group_by(batch)
+    )).all()
+    if not rows:
+        return {"uploads": []}
+    events = (await db.execute(
+        select(OrganizationAuditEvent.details, OrganizationAuditEvent.occurred_at)
+        .where(OrganizationAuditEvent.organization_id == ctx.organization_id,
+               OrganizationAuditEvent.action == "products.imported",
+               OrganizationAuditEvent.details["batch"].astext.in_([r.batch for r in rows]))
+    )).all()
+    info = {e.details.get("batch"): e.details for e in events}
+
+    # Batches of one file go together: by upload_id when the app sent one, otherwise (older uploads) when one batch
+    # was saved within 3 minutes of the one before.
+    groups: list[dict] = []
+    by_upload: dict[str, dict] = {}
+    for r in sorted(rows, key=lambda r: r.first):
+        d = info.get(r.batch, {})
+        uid = d.get("upload_id")
+        g = by_upload.get(uid) if uid else None
+        if g is None and not uid and groups and not groups[-1]["upload_id"] \
+                and (r.first - groups[-1]["last"]).total_seconds() < 180:
+            g = groups[-1]
+        if g is None:
+            g = {"upload_id": uid, "batches": [], "products": 0, "first": r.first, "last": r.last,
+                 "file_name": None, "source": None}
+            groups.append(g)
+            if uid:
+                by_upload[uid] = g
+        g["batches"].append(r.batch)
+        g["products"] += r.n
+        g["last"] = max(g["last"], r.last)
+        g["file_name"] = g["file_name"] or d.get("file_name")
+        g["source"] = g["source"] or d.get("source")
+    groups.sort(key=lambda g: g["first"], reverse=True)
+    return {"uploads": [
+        {"batches": g["batches"], "products": g["products"], "at": g["first"].isoformat() + "Z",
+         "file_name": g["file_name"], "source": g["source"]}
+        for g in groups[:30]
+    ]}
 
 
 @router.get("/{product_id}", response_model=ProductOut)
@@ -987,6 +1050,7 @@ async def update_product(
 class RemoveProductsIn(BaseModel):
     product_ids: list[uuid.UUID] = Field(default_factory=list, max_length=5000)
     batch_id: str | None = Field(default=None, max_length=100)   # undo one upload
+    batch_ids: list[str] = Field(default_factory=list, max_length=200)   # undo a whole file saved in several batches
 
 
 @router.post("/remove")
@@ -1005,8 +1069,9 @@ async def remove_products(
     from app.models.stock_orders import StockOrderItem
 
     stmt = select(Product).where(Product.organization_id == ctx.organization_id)
-    if body.batch_id:
-        stmt = stmt.where(Product.idempotency_key.startswith(f"import:{body.batch_id}:", autoescape=True))
+    batches = [b for b in ([body.batch_id] if body.batch_id else []) + body.batch_ids if b]
+    if batches:
+        stmt = stmt.where(or_(*[Product.idempotency_key.startswith(f"import:{b}:", autoescape=True) for b in batches]))
     elif body.product_ids:
         stmt = stmt.where(Product.id.in_(body.product_ids))
     else:
@@ -1027,6 +1092,7 @@ async def remove_products(
     with_history |= moved
 
     deleted, archived, kept_names, value_cents = 0, 0, [], 0
+    to_delete: list = []
     for p in products:
         if p.id in with_history:
             if p.is_active:
@@ -1035,9 +1101,14 @@ async def remove_products(
                 kept_names.append(p.name)
             continue
         value_cents += max(0, int(p.stock_quantity or 0)) * int(p.cost_price_cents or 0)
-        await db.execute(InventoryTransaction.__table__.delete().where(InventoryTransaction.product_id == p.id))
-        await db.delete(p)
-        deleted += 1
+        to_delete.append(p.id)
+    # In bulk, so a file of thousands of products is removed in a few seconds.
+    for i in range(0, len(to_delete), 1000):
+        part = to_delete[i:i + 1000]
+        await db.execute(InventoryTransaction.__table__.delete().where(InventoryTransaction.product_id.in_(part)))
+        await db.execute(Product.__table__.delete().where(Product.id.in_(part),
+                                                          Product.organization_id == ctx.organization_id))
+    deleted = len(to_delete)
 
     if value_cents > 0:   # take the removed opening stock back out: Owner capital / Inventory
         accounts = dict((await db.execute(select(Account.account_code, Account.id).where(
@@ -1052,7 +1123,7 @@ async def remove_products(
             source_type="opening_stock", posted_by=ctx.user.id, commit=False)
     record_audit_event(db, organization_id=ctx.organization_id, actor_user_id=ctx.user.id, action="products.removed",
                        target_type="product", target_id=None,
-                       details={"deleted": deleted, "archived": archived, "batch_id": body.batch_id})
+                       details={"deleted": deleted, "archived": archived, "batch_ids": batches[:50]})
     await db.commit()
     return {"deleted": deleted, "archived": archived, "kept_names": kept_names[:20],
             "stock_value_removed_cents": value_cents}

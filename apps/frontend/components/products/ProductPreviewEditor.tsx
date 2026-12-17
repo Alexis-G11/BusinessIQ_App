@@ -53,6 +53,7 @@ export function ProductPreviewEditor({
   const [error, setError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const batchKeys = useRef<string[]>([]);
+  const uploadId = useRef<string>(createIdempotencyKey());   // all batches of this list undo together
 
   const recheck = useCallback(async (current: Row[]) => {
     if (!current.length) return;
@@ -123,6 +124,7 @@ export function ProductPreviewEditor({
           batchKeys.current[n],
           null,
           source,
+          { id: uploadId.current, fileName: fileName ?? null },
         );
         created += res.created;
         updated += res.updated;
@@ -186,7 +188,7 @@ export function ProductPreviewEditor({
         <View style={styles.wrongFile}>
           <Text style={[styles.small, { color: colors.text, flex: 1 }]}>
             {`Wrong file? Nothing has been added yet. Tap “${cancelLabel}” below to drop this whole file and pick another. `
-              + 'If you already added a wrong file, open Products and tap “Undo this upload”, or tap Select, tick the products and Remove.'}
+              + 'If you already added a wrong file, open Products and tap “Undo this whole file”: every product from that file is removed in one go.'}
           </Text>
         </View>
       ) : null}

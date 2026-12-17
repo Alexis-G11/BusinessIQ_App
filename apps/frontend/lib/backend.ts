@@ -588,13 +588,19 @@ export const backendProductApi = {
     idempotencyKey: string,
     priceCurrency: string | null = null,
     source: 'file' | 'typed' | 'ai' | 'chat' | 'paste' | 'spreadsheet' = 'spreadsheet',
+    upload?: { id: string; fileName?: string | null },
   ): Promise<ImportBatchResult> {
     return backendRequest('/products/import', {
-      method: 'POST', organizationId, idempotencyKey, body: { rows, mode, price_currency: priceCurrency, source },
+      method: 'POST', organizationId, idempotencyKey,
+      body: { rows, mode, price_currency: priceCurrency, source, upload_id: upload?.id ?? null, file_name: upload?.fileName ?? null },
     });
   },
+  /** Product lists added recently, newest first, with how many of their products are still here. */
+  uploads(organizationId: string): Promise<{ uploads: ProductUpload[] }> {
+    return backendRequest('/products/uploads', { organizationId, fresh: true });
+  },
   /** Remove products: a whole upload (batch_id) or chosen ones. Never-used products are deleted, others hidden. */
-  remove(organizationId: string, body: { batch_id?: string; product_ids?: string[] }):
+  remove(organizationId: string, body: { batch_id?: string; batch_ids?: string[]; product_ids?: string[] }):
     Promise<{ deleted: number; archived: number; kept_names: string[]; stock_value_removed_cents: number }> {
     return backendRequest('/products/remove', { method: 'POST', organizationId, body });
   },
@@ -1140,7 +1146,10 @@ export const backendBusinessDataApi = {
     });
     if (!response.ok) {
       let detail = 'Could not prepare your download. Try again in a minute.';
-      try { detail = (await response.json()).detail ?? detail; } catch { /* not JSON */ }
+      try {
+        const body = await response.json();
+        if (body?.detail != null) detail = readableDetail(body.detail, response.status);
+      } catch { /* not JSON */ }
       throw new BackendError(detail, response.status);
     }
     const match = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '');
@@ -1343,6 +1352,9 @@ export const documentsApi = {
 // ---------------------------------------------------------------------------
 
 export type PreviewField = 'name' | 'category' | 'cost_price' | 'selling_price' | 'unit' | 'opening_stock' | 'barcode' | 'sku' | 'reorder_level' | 'description';
+
+/** One product list that was added (a file, a typed list, or AI). Undo removes all of its products. */
+export interface ProductUpload { batches: string[]; products: number; at: string; file_name: string | null; source: string | null }
 
 export interface PreviewRow {
   row_number: number;

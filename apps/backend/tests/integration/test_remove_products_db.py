@@ -112,6 +112,34 @@ def test_undo_an_upload_and_remove_products(monkeypatch):
                 # Removing again finds nothing to delete.
                 r = await c.post("/api/v1/products/remove", headers=H, json={"batch_id": batch})
                 assert r.status_code == 200 and r.json()["deleted"] == 0
+
+                # A big file: 2,400 products saved in two batches that share one upload_id. Listed as ONE upload
+                # and undone in ONE call.
+                import time
+                big = [{"row_number": i + 1, "name": f"Chair model {i:04d}", "selling_price": "5000",
+                        "cost_price": "3000", "opening_stock": "2"} for i in range(2400)]
+                keys = []
+                for part in (big[:1200], big[1200:]):
+                    h = K(); keys.append(h["Idempotency-Key"])
+                    r = await c.post("/api/v1/products/import", headers=h, json={
+                        "rows": [{**x, "row_number": j + 1} for j, x in enumerate(part)],
+                        "upload_id": "file-1", "file_name": "chairs.xlsx", "source": "file"})
+                    assert r.status_code == 200 and r.json()["created"] == 1200, r.text
+                r = await c.get("/api/v1/products/uploads", headers=H)
+                assert r.status_code == 200, r.text
+                ups = r.json()["uploads"]
+                assert ups[0]["products"] == 2400 and ups[0]["file_name"] == "chairs.xlsx"
+                assert sorted(ups[0]["batches"]) == sorted(keys)
+                before = float(await inventory_balance())
+                t = time.monotonic()
+                r = await c.post("/api/v1/products/remove", headers=H, json={"batch_ids": ups[0]["batches"]})
+                took = time.monotonic() - t
+                assert r.status_code == 200 and r.json()["deleted"] == 2400, r.text
+                assert took < 15, took
+                assert float(await inventory_balance()) == before - 2400 * 2 * 3000
+                r = await c.get("/api/v1/products/uploads", headers=H)
+                assert all(u["file_name"] != "chairs.xlsx" for u in r.json()["uploads"])
+                print(f"removed 2,400 products in {took:.2f}s")
         finally:
             app.dependency_overrides.pop(get_auth_payload, None)
             await engine.dispose()

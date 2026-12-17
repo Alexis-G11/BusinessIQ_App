@@ -7,7 +7,7 @@ import { useBusiness } from '@/context/BusinessContext';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { ProductPreviewEditor, type SaveResult } from '@/components/products/ProductPreviewEditor';
-import { UndoUpload, rememberUpload } from '@/components/products/UndoUpload';
+import { UndoUpload } from '@/components/products/UndoUpload';
 import { backendProductApi, type ProductPreview } from '@/lib/backend';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme';
 
@@ -33,7 +33,7 @@ export default function UploadProductsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<ProductPreview | null>(null);
   const [fileName, setFileName] = useState('');
-  const [done, setDone] = useState<SaveResult | null>(null);
+  const [done, setDone] = useState<(SaveResult & { at: string }) | null>(null);
   const [text, setText] = useState<string>(loadDraft);
   const [typing, setTyping] = useState(false);
   const [typedError, setTypedError] = useState<string | null>(null);
@@ -110,7 +110,7 @@ export default function UploadProductsScreen() {
             {done.failed ? ` ${done.failed} could not be saved: open Products to add them by hand.` : ''}
           </Text>
           {done.created && currentBusiness ? (
-            <UndoUpload org={currentBusiness.id} upload={{ batches: done.batches, created: done.created, at: new Date().toISOString(), name: fileName || null }} />
+            <UndoUpload org={currentBusiness.id} upload={{ batches: done.batches, products: done.created, at: done.at, file_name: fileName || null, source: fileName ? 'file' : 'typed' }} />
           ) : null}
           <View style={styles.row}>
             <Button label="See my products" onPress={() => router.replace('/(app)/products' as never)} />
@@ -132,8 +132,7 @@ export default function UploadProductsScreen() {
           source={fileName ? 'file' : 'typed'}
           onSaved={(r) => {
             if (!fileName) changeText('');
-            setDone(r);
-            if (currentBusiness) rememberUpload(currentBusiness.id, { batches: r.batches, created: r.created, at: new Date().toISOString(), name: fileName || null });
+            setDone({ ...r, at: new Date().toISOString() });
           }}
           onCancel={() => setPreview(null)}
           cancelLabel={fileName ? 'Choose another file' : 'Back to my list'}

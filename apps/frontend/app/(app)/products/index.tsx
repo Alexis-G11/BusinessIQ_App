@@ -15,7 +15,7 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/ui/States';
 import { formatCurrency } from '@/lib/format';
 import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 import { Plus, Search, Package, AlertTriangle, FileSpreadsheet, Check, Trash2 } from 'lucide-react-native';
-import { UndoUpload, readLastUpload, type LastUpload } from '@/components/products/UndoUpload';
+import { RecentUploads } from '@/components/products/UndoUpload';
 
 const PAGE = 100;
 
@@ -38,8 +38,6 @@ export default function ProductsScreen() {
   const [confirm, setConfirm] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [removeMsg, setRemoveMsg] = useState<string | null>(null);
-  const [lastUpload, setLastUpload] = useState<LastUpload | null>(null);
-  useEffect(() => { if (currentBusiness) setLastUpload(readLastUpload(currentBusiness.id)); }, [currentBusiness]);
   const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const stopSelecting = () => { setSelecting(false); setSelected(new Set()); setConfirm(false); };
   const removeSelected = async () => {
@@ -121,9 +119,7 @@ export default function ProductsScreen() {
         </View>
       </View>
 
-      {lastUpload && currentBusiness ? (
-        <UndoUpload org={currentBusiness.id} upload={lastUpload} compact onDone={() => { void refetch(); }} />
-      ) : null}
+      {currentBusiness ? <RecentUploads org={currentBusiness.id} onDone={() => { void refetch(); }} /> : null}
       {removeMsg ? <Text style={styles.removeMsg}>{removeMsg}</Text> : null}
       {selecting ? (
         <View style={styles.selectBar}>
