@@ -149,3 +149,33 @@ export const STATUS_TONE: Record<string, { fg: string; bg: string; label: string
   unpaid: { fg: '#8A5A00', bg: '#FFF4D6', label: 'Unpaid' },
   overdue: { fg: '#B42318', bg: '#FEE4E2', label: 'Overdue' },
 };
+
+// ---------------------------------------------------------------- receipts and invoices kept on a contact's page
+
+export interface ContactFile { id: string; title: string | null; doc_date: string | null; filename: string; content_type: string; size: number; created_at: string }
+export type ContactKind = 'customer' | 'supplier';
+
+export const contactFilesApi = {
+  list(org: string, kind: ContactKind, id: string): Promise<{ files: ContactFile[] }> {
+    return backendRequest(`/${kind}s/${id}/files`, { organizationId: org, fresh: true });
+  },
+  upload(org: string, kind: ContactKind, id: string, file: Blob, name: string, title?: string, docDate?: string): Promise<ContactFile> {
+    const f = new FormData();
+    f.append('file', file, name);
+    if (title) f.append('title', title);
+    if (docDate) f.append('doc_date', docDate);
+    return backendRequest(`/${kind}s/${id}/files`, { method: 'POST', organizationId: org, body: f });
+  },
+  remove(org: string, kind: ContactKind, fileId: string): Promise<{ deleted: boolean }> {
+    return backendRequest(`/${kind}s/files/${fileId}`, { method: 'DELETE', organizationId: org });
+  },
+  async open(org: string, kind: ContactKind, fileId: string) {
+    const { data: { session } } = await supabase.auth.getSession();
+    const res = await fetch(`${API_URL}/api/v1/${kind}s/files/${fileId}`, {
+      headers: { 'X-Organization-Id': org, ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}) },
+    });
+    if (!res.ok) throw new BackendError('Could not open the file. Try again.', res.status);
+    const url = URL.createObjectURL(await res.blob());
+    window.open(url, '_blank');
+  },
+};

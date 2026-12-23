@@ -135,6 +135,9 @@ class SaleSummary(BaseModel):
     payment_status: str
     created_at: datetime
     items: list[dict] = []        # what was sold: [{"name", "quantity"}], so each credit shows its products
+    receipt_number: str | None = None   # what the customer holds on paper
+    invoice_number: str | None = None
+    notes: str | None = None            # for a return: "Return from RCT-2026-0012"
 
 
 async def _sale_out(db: AsyncSession, organization_id: uuid.UUID, sale_id: uuid.UUID) -> SaleOut:
@@ -286,7 +289,7 @@ async def list_sales(
     customer_id: uuid.UUID | None = None,
     payment_status: Literal["paid", "partial", "unpaid"] | None = None,
     with_customer: bool = False,
-    q: str | None = Query(default=None, max_length=80),          # sale number, receipt number or customer name
+    q: str | None = Query(default=None, max_length=80),          # sale, receipt or invoice number, customer name or phone, product
     product_id: uuid.UUID | None = None,                           # sales that include this product
     method: Literal["cash", "mobile_money", "card", "bank", "credit", "other"] | None = None,
     status: Literal["completed", "refunded", "voided"] | None = None,
@@ -312,7 +315,9 @@ async def list_sales(
         stmt = stmt.where(Sale.customer_id.is_not(None))
     if q and q.strip():
         like = f"%{q.strip()}%"
-        stmt = stmt.where(or_(Sale.reference.ilike(like), Sale.invoice_number.ilike(like), Customer.name.ilike(like)))
+        stmt = stmt.where(or_(Sale.reference.ilike(like), Sale.invoice_number.ilike(like), Sale.receipt_number.ilike(like),
+                              Customer.name.ilike(like), Customer.phone.ilike(like),
+                              select(SaleItem.id).where(SaleItem.sale_id == Sale.id, SaleItem.product_name.ilike(like)).exists()))
     if product_id is not None:
         stmt = stmt.where(select(SaleItem.id).where(SaleItem.sale_id == Sale.id, SaleItem.product_id == product_id).exists())
     if status is not None:
@@ -347,6 +352,9 @@ async def list_sales(
             balance_cents=s.total_cents - s.amount_paid_cents,
             payment_status=s.payment_status,
             created_at=s.created_at,
+            receipt_number=s.receipt_number,
+            invoice_number=s.invoice_number,
+            notes=s.notes,
         )
         for s, name in rows
     ]

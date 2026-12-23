@@ -35,7 +35,7 @@ export function UndoUpload({ org, upload, compact, onDone }: { org: string; uplo
   const [progress, setProgress] = useState<string | null>(null);
   useEffect(() => { setStep('ask'); setMsg(null); }, [upload.at]);
   const n = upload.products;
-  const isFile = !!upload.file_name || upload.source === 'file';
+  const isFile = !['typed', 'ai', 'chat'].includes(upload.source ?? '');
 
   const undo = async () => {
     setStep('busy'); setMsg(null);
@@ -49,9 +49,10 @@ export function UndoUpload({ org, upload, compact, onDone }: { org: string; uplo
       }
       emitDataChanged('products');
       setStep('done');
-      setMsg(`Done. ${deleted.toLocaleString()} product${deleted === 1 ? '' : 's'} removed.` + (archived
-        ? ` ${archived.toLocaleString()} already had sales or deliveries, so ${archived === 1 ? 'it was' : 'they were'} hidden instead, to keep your records right: ${kept.slice(0, 3).join(', ')}${kept.length > 3 ? '…' : ''}.`
-        : ''));
+      setMsg(!deleted && !archived
+        ? 'Done. Nothing was left to remove from this file.'
+        : [`Done. ${deleted.toLocaleString()} product${deleted === 1 ? '' : 's'} removed.`,
+           archived ? `${archived.toLocaleString()} ${archived === 1 ? 'was' : 'were'} sold, received or counted before, so ${archived === 1 ? 'it was' : 'they were'} hidden instead, to keep your past sales and reports right: ${kept.slice(0, 3).join(', ')}${kept.length > 3 ? '…' : ''}.` : ''].filter(Boolean).join(' '));
       onDone?.();
     } catch (e) {
       setStep('sure');

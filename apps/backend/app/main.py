@@ -41,7 +41,7 @@ from app.routers import (
     documents,
 )
 from app.routers import health as business_health
-from app.routers import contact_balances, pos
+from app.routers import contact_balances, contact_files, pos
 from app.routers import report_docs
 from app.routers import money as money_router
 from app.routers import owed
@@ -144,7 +144,9 @@ app.include_router(products.router)
 app.include_router(categories.router)
 app.include_router(contact_balances.router, dependencies=[Depends(plan_guard)])  # before /customers/{id}
 app.include_router(pos.router, dependencies=[Depends(plan_guard)])
+app.include_router(contact_files.customer_router, dependencies=[Depends(plan_guard)])
 app.include_router(customers.router, dependencies=[Depends(plan_guard)])
+app.include_router(contact_files.supplier_router, dependencies=[Depends(plan_guard)])
 app.include_router(suppliers.router, dependencies=[Depends(plan_guard)])
 app.include_router(inventory.router)
 app.include_router(sales.router, dependencies=[Depends(plan_guard)])

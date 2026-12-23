@@ -12,6 +12,7 @@ export const SALES_TABS: PageTab[] = [
   { label: 'Upload sales', href: '/(app)/sales/import', path: '/sales/import' },
   { label: 'Daily totals', href: '/(app)/sales/daily', path: '/sales/daily' },
   { label: 'Invoices & receipts', href: '/(app)/invoices', path: '/invoices' },
+  { label: 'Returns', href: '/(app)/sales/returns', path: '/sales/returns' },
 ];
 
 export const CONTACT_TABS: PageTab[] = [

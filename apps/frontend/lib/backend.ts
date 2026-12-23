@@ -633,8 +633,8 @@ export const backendProductApi = {
     if (opts.lowStock) params.set('low_stock', 'true');
     return backendRequest(`/products?${params.toString()}`, { organizationId });
   },
-  count(organizationId: string): Promise<{ count: number }> {
-    return backendRequest('/products/count?active_only=false', { organizationId });
+  count(organizationId: string, activeOnly = false): Promise<{ count: number }> {
+    return backendRequest(`/products/count?active_only=${activeOnly}`, { organizationId });
   },
 };
 

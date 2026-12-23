@@ -26,6 +26,8 @@ export default function ProductsScreen() {
   const currencyExponent = currentBusiness?.currency_exponent ?? 2;
   const [products, setProducts] = useState<Product[]>([]);
   const [total, setTotal] = useState<number | null>(null);
+  const [hidden, setHidden] = useState(0);              // inactive products: kept for records, not shown unless asked
+  const [showHidden, setShowHidden] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
@@ -45,8 +47,10 @@ export default function ProductsScreen() {
     setRemoving(true); setRemoveMsg(null);
     try {
       const r = await backendProductApi.remove(currentBusiness.id, { product_ids: [...selected] });
-      setRemoveMsg(`${r.deleted.toLocaleString()} product${r.deleted === 1 ? '' : 's'} removed.` + (r.archived
-        ? ` ${r.archived} already had sales, deliveries or counts, so ${r.archived === 1 ? 'it was' : 'they were'} hidden instead to keep your records right.` : ''));
+      setRemoveMsg(!r.deleted && !r.archived
+        ? 'These products are already hidden. They stay in your records because they were sold, received or counted before, so your past sales and reports stay right.'
+        : [r.deleted ? `${r.deleted.toLocaleString()} product${r.deleted === 1 ? '' : 's'} removed.` : '',
+           r.archived ? `${r.archived.toLocaleString()} ${r.archived === 1 ? 'was' : 'were'} sold, received or counted before, so ${r.archived === 1 ? 'it was' : 'they were'} hidden instead, to keep your records right.` : ''].filter(Boolean).join(' '));
       stopSelecting();
       await refetch();
     } catch (e) { setRemoveMsg(e instanceof Error ? e.message : 'Could not remove them.'); }
@@ -61,11 +65,11 @@ export default function ProductsScreen() {
 
   const load = useCallback(async (offset: number) => {
     if (!currentBusiness) return;
-    const rows = await backendProductApi.search(currentBusiness.id, { q: query || undefined, limit: PAGE, offset });
+    const rows = await backendProductApi.search(currentBusiness.id, { q: query || undefined, limit: PAGE, offset, activeOnly: !showHidden });
     const mapped = rows.map((r) => productFromBackend(r, currentBusiness.id));
     setProducts((prev) => (offset === 0 ? mapped : [...prev, ...mapped]));
     setHasMore(rows.length === PAGE);
-  }, [currentBusiness, query]);
+  }, [currentBusiness, query, showHidden]);
 
   const refetch = useCallback(async () => {
     if (!currentBusiness) return;
@@ -73,7 +77,8 @@ export default function ProductsScreen() {
     try {
       await Promise.all([
         load(0),
-        backendProductApi.count(currentBusiness.id).then((c) => setTotal(typeof c?.count === "number" ? c.count : null)).catch(() => undefined),
+        Promise.all([backendProductApi.count(currentBusiness.id, true), backendProductApi.count(currentBusiness.id, false)])
+          .then(([active, all]) => { setTotal(active.count); setHidden(Math.max(0, all.count - active.count)); }).catch(() => undefined),
       ]);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load products.');
@@ -110,7 +115,12 @@ export default function ProductsScreen() {
       <View style={styles.header}>
         <View style={{ flexShrink: 1, minWidth: 220 }}>
           <Text style={styles.pageTitle}>Products & Services</Text>
-          <Text style={styles.pageSubtitle}>{total === null ? `${products.length} shown` : `${total.toLocaleString()} products`}</Text>
+          <Text style={styles.pageSubtitle}>{total === null ? `${products.length} shown` : `${total.toLocaleString()} product${total === 1 ? '' : 's'}`}</Text>
+          {hidden ? (
+            <Pressable onPress={() => setShowHidden((v) => !v)} accessibilityRole="button">
+              <Text style={styles.hiddenLink}>{showHidden ? 'Hide the hidden products' : `Show hidden products (${hidden.toLocaleString()})`}</Text>
+            </Pressable>
+          ) : null}
         </View>
         <View style={{ flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' }}>
           {products.length ? <Button label={selecting ? 'Cancel' : 'Select'} variant="ghost" onPress={() => (selecting ? stopSelecting() : setSelecting(true))} /> : null}
@@ -232,6 +242,7 @@ const styles = StyleSheet.create({
   boxOn: { backgroundColor: colors.primary, borderColor: colors.primary },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 } as any,
   pageTitle: { fontSize: fontSizes.xxl, fontWeight: fontWeights.bold, color: colors.text } as any,
+  hiddenLink: { fontSize: 14, color: colors.primary, fontWeight: fontWeights.semibold, marginTop: 4, textDecorationLine: 'underline' },
   pageSubtitle: { fontWeight: fontWeights.semibold, fontSize: fontSizes.md, color: colors.text, marginTop: 4 } as any,
   searchRow: { flexDirection: 'row', gap: spacing.md } as any,
   searchInputWrap: {

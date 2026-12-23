@@ -21,4 +21,4 @@ from app.models.currency import BusinessCurrency, ExchangeRate, CurrencyMovement
 from app.models.whatsapp import WhatsAppLink, WhatsAppMessage
 from app.models.stock_orders import StockOrder, StockOrderItem, StockAlertSettings, StockAlertLog
 from app.models.health import BusinessTargets, HealthSnapshot
-from app.models.money import MoneyMovement, ExpenseAttachment
+from app.models.money import MoneyMovement, ExpenseAttachment, ContactFile

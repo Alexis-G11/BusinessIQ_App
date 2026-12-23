@@ -1,11 +1,12 @@
 /**
  * A customer's or supplier's profile: contact details, what is owed, every sale or purchase on its own line
- * (so a payment always goes to the right one), payments made, a printable statement and a WhatsApp reminder.
+ * (so a payment always goes to the right one), every receipt and invoice (made here or uploaded), payments made,
+ * a printable statement and a WhatsApp reminder.
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, FileText, Mail, MessageCircle, Phone } from 'lucide-react-native';
+import { ArrowLeft, FileText, FolderOpen, Mail, MessageCircle, Phone } from 'lucide-react-native';
 import { useBusiness } from '@/context/BusinessContext';
 import { useLayout } from '@/hooks/useLayout';
 import { backendRequest } from '@/lib/backend';
@@ -15,6 +16,7 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { StatementModal } from '@/components/finance/OwedScreen';
 import { CONTACT_STATUS, type ContactRow } from '@/components/contacts/ContactList';
+import { ContactPapers } from '@/components/contacts/ContactPapers';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme';
 import { itemsText } from '@/lib/saleText';
 
@@ -34,6 +36,8 @@ export default function ContactScreen() {
   const [onlyOpen, setOnlyOpen] = useState(true);
   const [statement, setStatement] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const scroller = useRef<ScrollView>(null);
+  const [papersY, setPapersY] = useState(0);
   const org = currentBusiness?.id;
   const cur = (currentBusiness?.currency ?? '').toUpperCase();
   const exp = currentBusiness?.currency_exponent ?? 2;
@@ -79,7 +83,7 @@ export default function ContactScreen() {
   const st = bal ? CONTACT_STATUS[bal.status] : null;
 
   return (
-    <ScrollView style={styles.page} contentContainerStyle={[styles.content, isPhone && { padding: spacing.md }]}>
+    <ScrollView ref={scroller} style={styles.page} contentContainerStyle={[styles.content, isPhone && { padding: spacing.md }]}>
       <Pressable onPress={() => router.push(`/(app)/${base}` as never)} style={styles.back}>
         <ArrowLeft size={16} color={colors.textSecondary} /><Text style={styles.small}>{customer ? 'All customers' : 'All suppliers'}</Text>
       </Pressable>
@@ -104,6 +108,8 @@ export default function ContactScreen() {
           <View style={styles.inline}>
             {(bal?.owed_cents ?? 0) > 0 ? <Button label={customer ? 'Record a payment' : 'Pay'} onPress={() => pay()} /> : null}
             <Button label="Statement" variant="outline" onPress={() => setStatement(true)} leftIcon={<FileText size={15} color={colors.text} />} />
+            <Button label="Receipts & invoices" variant="outline" onPress={() => scroller.current?.scrollTo({ y: Math.max(0, papersY - 12), animated: true })}
+              leftIcon={<FolderOpen size={15} color={colors.text} />} />
             {customer && person.phone && (bal?.owed_cents ?? 0) > 0
               ? <Button label="Send a reminder" variant="outline" onPress={remind} leftIcon={<MessageCircle size={15} color={colors.text} />} /> : null}
           </View>
@@ -135,6 +141,12 @@ export default function ContactScreen() {
           </View>
         ))}
       </Card>
+
+      {org && id && person ? (
+        <View onLayout={(e) => setPapersY(e.nativeEvent.layout.y)}>
+          <ContactPapers org={org} kind={customer ? 'customer' : 'supplier'} id={id} name={person.name} money={money} />
+        </View>
+      ) : null}
 
       <Card padding="lg" style={{ gap: 4 }}>
         <Text style={styles.h}>Payments</Text>
