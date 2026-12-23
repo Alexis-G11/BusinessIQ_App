@@ -13,12 +13,13 @@ import { colors, spacing, fontSizes, fontWeights } from '@/theme';
 import { moneyToCents, productFromBackend, saleApi } from '@/lib/api';
 import { backendProductApi, createIdempotencyKey } from '@/lib/backend';
 import { QuickAddProductModal } from '@/components/products/ScanHelpers';
-import { Search, Plus, Minus, Trash2, ShoppingCart } from 'lucide-react-native';
+import { Search, Plus, Minus, Trash2, ShoppingCart, UserPlus } from 'lucide-react-native';
 import { CurrencySelect } from '@/components/ui/CurrencySelect';
 import { FilterSelect } from '@/components/ui/FilterSelect';
 import { useCurrencies } from '@/hooks/useCurrencies';
 import { PageTabs, SALES_TABS } from '@/components/nav/PageTabs';
 import { PosPicker } from '@/components/pos/PosPicker';
+import { NewCustomerModal } from '@/components/contacts/CustomerForm';
 
 interface CartItem {
   productId: string;
@@ -37,7 +38,12 @@ export default function NewSaleScreen() {
   const router = useRouter();
   const { currentBusiness } = useBusiness();
   const { data: products, loading: productsLoading, error: productsError } = useProducts();
-  const { data: customers, loading: customersLoading, error: customersError } = useContacts('customer');
+  const { data: customers, loading: customersLoading, error: customersError, refetch: refetchCustomers } = useContacts('customer');
+  const [addingCustomer, setAddingCustomer] = useState(false);
+  // Show "Loading" only the first time: refreshing the customer list after adding one must not flash the till.
+  const [ready, setReady] = useState(false);
+  useEffect(() => { if (!productsLoading && !customersLoading) setReady(true); }, [productsLoading, customersLoading]);
+  const [customerFind, setCustomerFind] = useState('');
   // Customers and credit sales are in every plan; the section hides only if the plan lacks them.
   const creditAllowed = usePlan(currentBusiness?.id).has('credit');
   const [search, setSearch] = useState('');
@@ -235,7 +241,7 @@ export default function NewSaleScreen() {
     }
   };
 
-  if (productsLoading || customersLoading) return <LoadingState message="Loading..." />;
+  if (!ready) return <LoadingState message="Loading..." />;
   if (productsError || (customersError && creditAllowed)) return <ErrorState message={productsError ?? customersError ?? 'Could not load sales data.'} />;
 
   return (
@@ -362,12 +368,25 @@ export default function NewSaleScreen() {
                 </Text>
               )}
 
-              {creditAllowed && <Text style={styles.label}>Customer (optional)</Text>}
+              {creditAllowed && (
+                <View style={styles.customerHead}>
+                  <Text style={[styles.label, { marginBottom: 0, flex: 1 }]}>Customer (optional)</Text>
+                  <Button label="New customer" size="sm" variant="outline" onPress={() => setAddingCustomer(true)}
+                    leftIcon={<UserPlus size={15} color={colors.text} />} />
+                </View>
+              )}
+              {creditAllowed && customers.length > 8 ? (
+                <TextInput value={customerFind} onChangeText={setCustomerFind} placeholder="Find a customer by name or phone"
+                  placeholderTextColor={colors.textSecondary} style={styles.customerFind} accessibilityLabel="Find a customer" />
+              ) : null}
               {creditAllowed && <View style={styles.customerSelect}>
                 {customers.length === 0 ? (
-                  <Text style={styles.noCustomers}>No customers added yet</Text>
+                  <Text style={styles.noCustomers}>No customers yet. Tap "New customer" to add one without leaving this sale.</Text>
                 ) : (
-                  customers.map((c) => (
+                  customers.filter((c) => {
+                    const f = customerFind.trim().toLowerCase();
+                    return c.id === customerId || (!f ? true : `${c.name} ${c.phone ?? ''}`.toLowerCase().includes(f));
+                  }).slice(0, customerFind.trim() ? 30 : 24).map((c) => (
                     <TouchableOpacity
                       key={c.id}
                       onPress={() => setCustomerId(customerId === c.id ? '' : c.id)}
@@ -473,6 +492,15 @@ export default function NewSaleScreen() {
           }}
         />
       )}
+      {currentBusiness && addingCustomer ? (
+        <NewCustomerModal org={currentBusiness.id} initialName={customerFind.trim()} onClose={() => setAddingCustomer(false)}
+          onSaved={(c) => {
+            setAddingCustomer(false);
+            setCustomerFind('');
+            setCustomerId(c.id);          // chosen for this sale straight away
+            void refetchCustomers();
+          }} />
+      ) : null}
     </ScrollView>
   );
 }
@@ -523,6 +551,8 @@ const styles = StyleSheet.create({
   totalValue: { fontSize: fontSizes.lg, fontWeight: fontWeights.bold, color: colors.blue } as any,
   label: { fontSize: fontSizes.sm, fontWeight: fontWeights.medium, color: colors.text, marginBottom: spacing.xs, marginTop: spacing.sm } as any,
   customerSelect: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md } as any,
+  customerHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm } as any,
+  customerFind: { borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, fontSize: 14, color: colors.text, backgroundColor: colors.surface, marginBottom: spacing.sm } as any,
   noCustomers: { fontSize: fontSizes.sm, color: colors.textSecondary } as any,
   customerChip: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface } as any,
   customerChipSelected: { borderColor: colors.blue, backgroundColor: colors.mint } as any,
