@@ -4,11 +4,12 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.models.accounting import Account
+from app.models.accounting import Account, JournalEntry
+from app.models.currency import CurrencyMovement
 from app.models.expenses import Expense, ExpenseCategory
 from app.models.money import ExpenseAttachment
 from app.models.payments import Payment, PaymentAllocation
@@ -430,6 +431,57 @@ async def edit_expense(
                        target_type="expense", target_id=e.id, details=changes)
     await db.commit()
     return await _expense_out(db, ctx.organization_id, e)
+
+
+@router.delete("/expenses/{expense_id}", status_code=204)
+async def delete_expense(
+    expense_id: uuid.UUID,
+    ctx: OrgContext = Depends(require_permission("expenses.create")), db: AsyncSession = Depends(get_db),
+):
+    """Delete an expense entered by mistake (owner only). Its payments are removed with it and its
+    entries in the books are marked voided, so every report leaves them out. Receipts go too."""
+    from app.services.audit import record_audit_event
+
+    if not ctx.is_owner:
+        raise HTTPException(403, "Only the business owner can delete an expense.")
+    e = await db.scalar(select(Expense).where(Expense.id == expense_id, Expense.organization_id == ctx.organization_id)
+                        .with_for_update())
+    if e is None:
+        raise HTTPException(404, "Expense not found")
+
+    payment_ids = list((await db.scalars(
+        select(PaymentAllocation.payment_id).join(Payment, Payment.id == PaymentAllocation.payment_id)
+        .where(Payment.organization_id == ctx.organization_id, PaymentAllocation.reference_type == "expense",
+               PaymentAllocation.reference_id == e.id))).all())
+    if payment_ids:
+        shared = await db.scalar(select(func.count()).select_from(PaymentAllocation).where(
+            PaymentAllocation.payment_id.in_(payment_ids),
+            or_(PaymentAllocation.reference_type != "expense", PaymentAllocation.reference_id != e.id)))
+        if shared:
+            raise HTTPException(409, "This expense was paid together with other bills in one payment, so it can't be deleted.")
+
+    # The expense's own entry, and the entries of any later payments for it.
+    entries = (await db.scalars(select(JournalEntry).where(
+        JournalEntry.organization_id == ctx.organization_id, JournalEntry.status == "posted",
+        or_((JournalEntry.source_type == "expense") & (JournalEntry.source_id == e.id),
+            (JournalEntry.source_type == "payment") & (JournalEntry.source_id.in_(payment_ids)))))).all()
+    for entry in entries:
+        entry.status = "voided"
+
+    # Money in other currencies goes back too.
+    await db.execute(delete(CurrencyMovement).where(
+        CurrencyMovement.organization_id == ctx.organization_id,
+        CurrencyMovement.source_id.in_([e.id, *payment_ids])))
+    if payment_ids:
+        await db.execute(delete(PaymentAllocation).where(PaymentAllocation.payment_id.in_(payment_ids)))
+        await db.execute(delete(Payment).where(Payment.id.in_(payment_ids), Payment.organization_id == ctx.organization_id))
+
+    record_audit_event(db, organization_id=ctx.organization_id, actor_user_id=ctx.user.id, action="expense.deleted",
+                       target_type="expense", target_id=e.id,
+                       details={"reference": e.reference, "description": e.description, "amount_cents": e.amount_cents,
+                                "amount_paid_cents": e.amount_paid_cents, "date": e.incurred_at.isoformat()})
+    await db.delete(e)
+    await db.commit()
 
 
 ALLOWED = {"image/jpeg", "image/png", "image/webp", "application/pdf"}
