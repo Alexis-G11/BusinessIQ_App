@@ -16,6 +16,10 @@ from app.models.payments import Payment, PaymentAllocation
 from app.models.supplier import Supplier
 from app.permissions import OrgContext, require_permission
 from app.services.expenses_service import create_expense, create_expense_category
+from app.services.accounting.journal_service import JournalLineInput, create_and_post_journal_entry
+from app.money import cents_to_decimal, validate_currency_precision
+from app.services.expenses_calc import expense_ledger_lines
+from app.services.expenses_service import METHOD_ACCOUNT
 
 router = APIRouter(prefix="/api/v1", tags=["expenses"])
 
@@ -402,6 +406,100 @@ class ExpensePatch(BaseModel):
     description: str | None = Field(default=None, min_length=1, max_length=1000)
     notes: str | None = Field(default=None, max_length=4000)
     due_date: date | None = None
+    # Money details (owner only). The books are corrected to match.
+    category_id: uuid.UUID | None = None
+    amount_cents: int | None = Field(default=None, gt=0, le=1_000_000_000_000_000)
+    incurred_at: date | None = None
+    payment_method: PaymentMethod | None = None
+
+
+async def _correct_money(db: AsyncSession, ctx: OrgContext, e: Expense, body: ExpensePatch) -> dict:
+    """Change the category, amount, date or payment method: the old entry in the books is voided
+    and a right one posted, so reports show only the corrected expense."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    from app.models.organization import Organization
+
+    category_id = body.category_id or e.category_id
+    amount = body.amount_cents or e.amount_cents
+    day = body.incurred_at or e.incurred_at
+
+    # Money paid when it was recorded has no entry of its own; later payments do.
+    payments = (await db.scalars(select(Payment).join(PaymentAllocation, PaymentAllocation.payment_id == Payment.id)
+        .where(Payment.organization_id == ctx.organization_id, PaymentAllocation.reference_type == "expense",
+               PaymentAllocation.reference_id == e.id))).all()
+    later_ids = set((await db.scalars(select(JournalEntry.source_id).where(
+        JournalEntry.organization_id == ctx.organization_id, JournalEntry.source_type == "payment",
+        JournalEntry.status == "posted", JournalEntry.source_id.in_([p.id for p in payments])))).all())
+    first = next((p for p in payments if p.id not in later_ids), None)
+    method = body.payment_method or (first.method if first else None)
+
+    if (category_id, amount, day, method) == (e.category_id, e.amount_cents, e.incurred_at, first.method if first else None):
+        return {}
+    if not ctx.is_owner:
+        raise HTTPException(403, "Only the business owner can change the amount, date, category or payment.")
+    if e.currency:
+        raise HTTPException(409, "This expense is in another currency. Delete it and add it again.")
+    if body.payment_method and first is None:
+        raise HTTPException(409, "Nothing was paid when this expense was recorded, so there is no payment method to change.")
+    org = await db.get(Organization, ctx.organization_id)
+    try:
+        validate_currency_precision(amount, org.currency_exponent)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if day > datetime.now(ZoneInfo(org.timezone or "UTC")).date():
+        raise HTTPException(422, "The expense date cannot be in the future")
+
+    first_paid = first.amount_cents if first else 0
+    later_paid = e.amount_paid_cents - first_paid
+    # "Paid in full when recorded" stays paid in full at the new amount.
+    if first and first_paid == e.amount_cents:
+        first_paid = amount
+    if amount < first_paid + later_paid:
+        raise HTTPException(422, "The amount can't be less than what has already been paid.")
+    if first_paid < amount and e.supplier_id is None:
+        raise HTTPException(422, "Money still owed needs a supplier.")
+
+    account_code = await db.scalar(
+        select(Account.account_code).join(ExpenseCategory, ExpenseCategory.account_id == Account.id)
+        .where(ExpenseCategory.id == category_id, ExpenseCategory.organization_id == ctx.organization_id,
+               Account.organization_id == ctx.organization_id, Account.is_active.is_(True)))
+    if account_code is None:
+        raise HTTPException(404, "Expense category not found")
+    lines = expense_ledger_lines(account_code, amount, first_paid, METHOD_ACCOUNT[method] if first else None)
+    accounts = dict((await db.execute(select(Account.account_code, Account.id).where(
+        Account.organization_id == ctx.organization_id, Account.account_code.in_({l.account_code for l in lines})))).all())
+
+    old_entries = (await db.scalars(select(JournalEntry).where(
+        JournalEntry.organization_id == ctx.organization_id, JournalEntry.status == "posted",
+        JournalEntry.source_type == "expense", JournalEntry.source_id == e.id))).all()
+    for entry in old_entries:
+        entry.status = "voided"
+
+    changes = {"category_id": [str(e.category_id), str(category_id)], "amount_cents": [e.amount_cents, amount],
+               "date": [e.incurred_at.isoformat(), day.isoformat()]}
+    if first:
+        first.amount_cents, first.method, first.payment_date = first_paid, method, day
+        allocation = await db.scalar(select(PaymentAllocation).where(
+            PaymentAllocation.payment_id == first.id, PaymentAllocation.reference_id == e.id))
+        allocation.amount_cents = first_paid
+    if e.due_date:
+        e.due_date = max(day, e.due_date + timedelta(days=(day - e.incurred_at).days))
+    e.category_id, e.amount_cents, e.incurred_at = category_id, amount, day
+    e.amount_paid_cents = first_paid + later_paid
+    if e.amount_paid_cents < amount and e.due_date is None:
+        from app.services.health import targets_for
+        e.due_date = day + timedelta(days=int((await targets_for(db, ctx.organization_id)).supplier_terms_days))
+
+    await create_and_post_journal_entry(
+        db, ctx.organization_id, day,
+        [JournalLineInput(accounts[l.account_code], debit=cents_to_decimal(l.debit_cents),
+                          credit=cents_to_decimal(l.credit_cents),
+                          supplier_id=e.supplier_id if l.account_code == "2000" else None) for l in lines],
+        description=f"Expense: {e.description}", source_type="expense", source_id=e.id,
+        posted_by=ctx.user.id, commit=False)
+    return changes
 
 
 @router.patch("/expenses/{expense_id}", response_model=ExpenseOut)
@@ -409,10 +507,11 @@ async def edit_expense(
     expense_id: uuid.UUID, body: ExpensePatch,
     ctx: OrgContext = Depends(require_permission("expenses.create")), db: AsyncSession = Depends(get_db),
 ):
-    """Change the words and the due date. Amounts and categories are in the books: correct those with a new entry."""
+    """Correct an expense: its words and due date, and (owner only) its money details."""
     from app.services.audit import record_audit_event
 
-    e = await db.scalar(select(Expense).where(Expense.id == expense_id, Expense.organization_id == ctx.organization_id))
+    e = await db.scalar(select(Expense).where(Expense.id == expense_id, Expense.organization_id == ctx.organization_id)
+                        .with_for_update())
     if e is None:
         raise HTTPException(404, "Expense not found")
     changes = {}
@@ -422,6 +521,7 @@ async def edit_expense(
     if body.notes is not None:
         e.notes = body.notes.strip() or None
         changes["notes"] = True
+    changes.update(await _correct_money(db, ctx, e, body))
     if body.due_date is not None:
         if body.due_date < e.incurred_at:
             raise HTTPException(422, "The due date can't be before the expense date.")
