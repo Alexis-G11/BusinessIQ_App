@@ -8,7 +8,7 @@ import { useRouter } from 'expo-router';
 import { FileSpreadsheet, Paperclip, Plus, Search, X } from 'lucide-react-native';
 import { useBusiness } from '@/context/BusinessContext';
 import { useLayout } from '@/hooks/useLayout';
-import { onDataChanged } from '@/lib/events';
+import { emitDataChanged, onDataChanged } from '@/lib/events';
 import { formatCurrency } from '@/lib/format';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -135,7 +135,8 @@ export default function ExpensesScreen() {
 
       {open && org ? <ExpenseDetail org={org} e={open} money={money} onClose={() => setOpen(null)}
         onPay={() => { setOpen(null); router.push(`/(app)/payments/new?supplier=${open.supplier_id}&owed=${open.balance_cents}` as never); }}
-        onSaved={(x) => { setOpen(x); void load(true); }} /> : null}
+        onSaved={(x) => { setOpen(x); void load(true); }}
+        onDeleted={() => { setOpen(null); emitDataChanged('expenses'); }} /> : null}
     </ScrollView>
   );
 }
@@ -150,9 +151,10 @@ function Kpi({ label, value, note, bad }: { label: string; value: string; note?:
   );
 }
 
-function ExpenseDetail({ org, e, money, onClose, onPay, onSaved }: {
-  org: string; e: ExpenseRow; money: (c: number) => string; onClose: () => void; onPay: () => void; onSaved: (e: ExpenseRow) => void;
+function ExpenseDetail({ org, e, money, onClose, onPay, onSaved, onDeleted }: {
+  org: string; e: ExpenseRow; money: (c: number) => string; onClose: () => void; onPay: () => void; onSaved: (e: ExpenseRow) => void; onDeleted: () => void;
 }) {
+  const [confirming, setConfirming] = useState(false);
   const [desc, setDesc] = useState(e.description);
   const [notes, setNotes] = useState(e.notes ?? '');
   const [due, setDue] = useState(e.due_date ?? '');
@@ -168,6 +170,11 @@ function ExpenseDetail({ org, e, money, onClose, onPay, onSaved }: {
       setMsg({ ok: true, text: 'Saved.' }); onSaved(x);
     } catch (err) { setMsg({ ok: false, text: err instanceof Error ? err.message : 'Could not save.' }); }
     finally { setBusy(false); }
+  };
+  const remove = async () => {
+    setBusy(true); setMsg(null);
+    try { await expensesApi.remove(org, e.id); onDeleted(); }
+    catch (err) { setMsg({ ok: false, text: err instanceof Error ? err.message : 'Could not delete.' }); setBusy(false); }
   };
   const pick = () => {
     if (Platform.OS !== 'web') return;
@@ -210,7 +217,7 @@ function ExpenseDetail({ org, e, money, onClose, onPay, onSaved }: {
           {e.balance_cents ? (
             <View style={styles.inline}><Text style={styles.label}>Due date</Text><DateField label="Due date" value={due} onChange={setDue} /></View>
           ) : null}
-          <Text style={styles.small}>The amount and category are in the books. To correct them, record a new expense or ask your accountant.</Text>
+          <Text style={styles.small}>The amount and category are in the books. To correct them, delete this expense and add it again.</Text>
           <Text style={styles.label}>Receipts</Text>
           {files.map((f) => (
             <Pressable key={f.id} onPress={() => expensesApi.open(org, f.id)} style={styles.inline}>
@@ -224,6 +231,19 @@ function ExpenseDetail({ org, e, money, onClose, onPay, onSaved }: {
             <Button label="Add a receipt photo or PDF" variant="outline" onPress={pick} disabled={busy} leftIcon={<Paperclip size={14} color={colors.text} />} />
             {e.balance_cents && e.supplier_id ? <Button label={`Pay ${money(e.balance_cents)}`} variant="outline" onPress={onPay} /> : null}
           </View>
+          {confirming ? (
+            <View style={{ gap: 8 }}>
+              <Text style={[styles.small, { color: colors.danger }]}>Delete this expense of {money(e.amount_cents)}? Its payments and receipt files are removed too. You can't undo this.</Text>
+              <View style={styles.inline}>
+                <Button label="Yes, delete it" onPress={remove} loading={busy} />
+                <Button label="Keep it" variant="outline" onPress={() => setConfirming(false)} disabled={busy} />
+              </View>
+            </View>
+          ) : (
+            <Pressable onPress={() => setConfirming(true)} disabled={busy} accessibilityRole="button">
+              <Text style={[styles.link, { color: colors.danger }]}>Delete this expense</Text>
+            </Pressable>
+          )}
         </Pressable>
       </Pressable>
     </Modal>
