@@ -13,11 +13,17 @@ import { formatCurrency } from '@/lib/format';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { DateField, RangeBar } from '@/components/finance/RangeBar';
+import { MoneyInput, parseAmount } from '@/components/ui/MoneyInput';
+import { ensureExpenseCategory, expenseCategoryLabel } from '@/lib/api';
 import { expensesApi, isoDay, makeRange, STATUS_TONE, type ExpenseRow, type ExpensesOverview, type RangeKey } from '@/lib/finance';
 import { reportsApi } from '@/lib/reports';
 import { colors, fontSizes, fontWeights, spacing } from '@/theme';
 
 type Status = 'all' | 'paid' | 'unpaid' | 'overdue';
+
+const CATEGORY_KEYS = ['rent', 'utilities', 'salaries', 'supplies', 'marketing', 'transport',
+  'maintenance', 'professional_fees', 'insurance', 'taxes', 'other'] as const;
+const METHODS = [['cash', 'Cash'], ['mobile_money', 'Mobile money'], ['bank', 'Bank'], ['card', 'Card'], ['other', 'Other']] as const;
 
 export default function ExpensesScreen() {
   const router = useRouter();
@@ -133,9 +139,9 @@ export default function ExpensesScreen() {
         })}
       </Card>
 
-      {open && org ? <ExpenseDetail org={org} e={open} money={money} onClose={() => setOpen(null)}
+      {open && org ? <ExpenseDetail key={open.id} org={org} e={open} money={money} decimals={exp} currency={cur} onClose={() => setOpen(null)}
         onPay={() => { setOpen(null); router.push(`/(app)/payments/new?supplier=${open.supplier_id}&owed=${open.balance_cents}` as never); }}
-        onSaved={(x) => { setOpen(x); void load(true); }}
+        onSaved={(x) => { setOpen(x); emitDataChanged('expenses'); }}
         onDeleted={() => { setOpen(null); emitDataChanged('expenses'); }} /> : null}
     </ScrollView>
   );
@@ -151,10 +157,14 @@ function Kpi({ label, value, note, bad }: { label: string; value: string; note?:
   );
 }
 
-function ExpenseDetail({ org, e, money, onClose, onPay, onSaved, onDeleted }: {
-  org: string; e: ExpenseRow; money: (c: number) => string; onClose: () => void; onPay: () => void; onSaved: (e: ExpenseRow) => void; onDeleted: () => void;
+function ExpenseDetail({ org, e, money, decimals, currency, onClose, onPay, onSaved, onDeleted }: {
+  org: string; e: ExpenseRow; money: (c: number) => string; decimals: number; currency: string; onClose: () => void; onPay: () => void; onSaved: (e: ExpenseRow) => void; onDeleted: () => void;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const [amount, setAmount] = useState((e.amount_cents / 100).toFixed(decimals));
+  const [day, setDay] = useState(e.incurred_at);
+  const [category, setCategory] = useState<(typeof CATEGORY_KEYS)[number] | null>(null);
+  const [method, setMethod] = useState<string | null>(null);
   const [desc, setDesc] = useState(e.description);
   const [notes, setNotes] = useState(e.notes ?? '');
   const [due, setDue] = useState(e.due_date ?? '');
@@ -166,7 +176,16 @@ function ExpenseDetail({ org, e, money, onClose, onPay, onSaved, onDeleted }: {
   const save = async () => {
     setBusy(true); setMsg(null);
     try {
-      const x = await expensesApi.edit(org, e.id, { description: desc, notes, ...(due && due !== e.due_date ? { due_date: due } : {}) });
+      const cents = Math.round(parseAmount(amount) * 100);
+      if (!e.currency && !(cents > 0)) throw new Error('Enter an amount greater than 0.');
+      const x = await expensesApi.edit(org, e.id, {
+        description: desc, notes,
+        ...(due && due !== e.due_date ? { due_date: due } : {}),
+        ...(!e.currency && cents !== e.amount_cents ? { amount_cents: cents } : {}),
+        ...(day && day !== e.incurred_at ? { incurred_at: day } : {}),
+        ...(category ? { category_id: await ensureExpenseCategory(org, category, expenseCategoryLabel(category)) } : {}),
+        ...(method ? { payment_method: method } : {}),
+      });
       setMsg({ ok: true, text: 'Saved.' }); onSaved(x);
     } catch (err) { setMsg({ ok: false, text: err instanceof Error ? err.message : 'Could not save.' }); }
     finally { setBusy(false); }
@@ -200,6 +219,7 @@ function ExpenseDetail({ org, e, money, onClose, onPay, onSaved, onDeleted }: {
             <Text style={[styles.name, { flex: 1, fontSize: 17 }]}>{e.reference ?? 'Expense'}</Text>
             <Pressable onPress={onClose} accessibilityLabel="Close"><X size={20} color={colors.text} /></Pressable>
           </View>
+          <ScrollView style={{ maxHeight: 520 }} contentContainerStyle={{ gap: 8 }}>
           <View style={styles.facts}>
             <Fact label="Amount" value={money(e.amount_cents)} />
             <Fact label="Paid" value={money(e.amount_paid_cents)} />
@@ -210,6 +230,27 @@ function ExpenseDetail({ org, e, money, onClose, onPay, onSaved, onDeleted }: {
             <Fact label="Paid to" value={e.supplier_name ?? '—'} />
             <Fact label="How it was paid" value={e.payment_method ? e.payment_method.replace('_', ' ') : 'Not paid yet'} />
           </View>
+          {!e.currency ? (
+            <>
+              <MoneyInput label="Amount" value={amount} onChangeText={setAmount} decimals={decimals} currency={currency} />
+              <View style={styles.inline}><Text style={styles.label}>Date</Text><DateField label="Date" value={day} onChange={setDay} /></View>
+              <Text style={styles.label}>Category</Text>
+              <View style={styles.inline}>
+                {CATEGORY_KEYS.map((k) => {
+                  const on = category ? category === k : expenseCategoryLabel(k).toLowerCase() === e.category_name.toLowerCase();
+                  return <Chip key={k} label={expenseCategoryLabel(k)} on={on} onPress={() => setCategory(k)} />;
+                })}
+              </View>
+              {e.payment_method ? (
+                <>
+                  <Text style={styles.label}>How it was paid</Text>
+                  <View style={styles.inline}>
+                    {METHODS.map(([k, label]) => <Chip key={k} label={label} on={(method ?? e.payment_method) === k} onPress={() => setMethod(k)} />)}
+                  </View>
+                </>
+              ) : null}
+            </>
+          ) : <Text style={styles.small}>This expense is in another currency. To change the amount, delete it and add it again.</Text>}
           <Text style={styles.label}>Description</Text>
           <TextInput value={desc} onChangeText={setDesc} style={styles.input} />
           <Text style={styles.label}>Notes</Text>
@@ -217,7 +258,6 @@ function ExpenseDetail({ org, e, money, onClose, onPay, onSaved, onDeleted }: {
           {e.balance_cents ? (
             <View style={styles.inline}><Text style={styles.label}>Due date</Text><DateField label="Due date" value={due} onChange={setDue} /></View>
           ) : null}
-          <Text style={styles.small}>The amount and category are in the books. To correct them, delete this expense and add it again.</Text>
           <Text style={styles.label}>Receipts</Text>
           {files.map((f) => (
             <Pressable key={f.id} onPress={() => expensesApi.open(org, f.id)} style={styles.inline}>
@@ -227,7 +267,7 @@ function ExpenseDetail({ org, e, money, onClose, onPay, onSaved, onDeleted }: {
           ))}
           {msg ? <Text style={[styles.small, { color: msg.ok ? colors.success : colors.danger }]}>{msg.text}</Text> : null}
           <View style={styles.inline}>
-            <Button label="Save" onPress={save} loading={busy} />
+            <Button label="Save changes" onPress={save} loading={busy} />
             <Button label="Add a receipt photo or PDF" variant="outline" onPress={pick} disabled={busy} leftIcon={<Paperclip size={14} color={colors.text} />} />
             {e.balance_cents && e.supplier_id ? <Button label={`Pay ${money(e.balance_cents)}`} variant="outline" onPress={onPay} /> : null}
           </View>
@@ -244,9 +284,18 @@ function ExpenseDetail({ org, e, money, onClose, onPay, onSaved, onDeleted }: {
               <Text style={[styles.link, { color: colors.danger }]}>Delete this expense</Text>
             </Pressable>
           )}
+          </ScrollView>
         </Pressable>
       </Pressable>
     </Modal>
+  );
+}
+
+function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={[styles.chip, on && styles.chipOn]} accessibilityRole="button">
+      <Text style={[styles.small, on && { color: '#fff' }]}>{label}</Text>
+    </Pressable>
   );
 }
 
@@ -274,6 +323,8 @@ const styles = StyleSheet.create({
   barTrack: { flex: 1, height: 10, backgroundColor: colors.surfaceAlt, borderRadius: 5, overflow: 'hidden', minWidth: 60 },
   bar: { height: 10, backgroundColor: colors.primary, borderRadius: 5 },
   tools: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center' },
+  chip: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: colors.border },
+  chipOn: { backgroundColor: colors.primary, borderColor: colors.primary },
   tabs: { flexDirection: 'row', gap: 4, backgroundColor: colors.surfaceAlt, padding: 3, borderRadius: 10 },
   tab: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8 },
   tabOn: { backgroundColor: colors.surface },
