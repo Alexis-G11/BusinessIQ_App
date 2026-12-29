@@ -63,6 +63,9 @@ export const expensesApi = {
   edit(org: string, id: string, body: { description?: string; notes?: string; due_date?: string }): Promise<ExpenseRow> {
     return backendRequest(`/expenses/${id}`, { method: 'PATCH', organizationId: org, body });
   },
+  remove(org: string, id: string): Promise<void> {
+    return backendRequest(`/expenses/${id}`, { method: 'DELETE', organizationId: org });
+  },
   attachments(org: string, id: string): Promise<{ id: string; filename: string; size: number; content_type: string }[]> {
     return backendRequest(`/expenses/${id}/attachments`, { organizationId: org, fresh: true });
   },
