@@ -44,6 +44,7 @@ export interface ExpenseRow {
   amount_cents: number; amount_paid_cents: number; balance_cents: number;
   payment_status: 'paid' | 'partial' | 'unpaid' | 'overdue'; payment_method: string | null; incurred_at: string;
   description: string; notes: string | null; due_date: string | null; days_overdue: number; attachments: number;
+  currency?: string | null;
 }
 export interface ExpensesOverview {
   current: { count: number; total_cents: number; paid_cents: number; unpaid_cents: number };
@@ -60,7 +61,10 @@ export const expensesApi = {
   overview(org: string, r: Range, fresh = false): Promise<ExpensesOverview> {
     return backendRequest(`/expenses/overview?date_from=${r.from}&date_to=${r.to}&prev_from=${r.prevFrom}&prev_to=${r.prevTo}`, { organizationId: org, fresh });
   },
-  edit(org: string, id: string, body: { description?: string; notes?: string; due_date?: string }): Promise<ExpenseRow> {
+  edit(org: string, id: string, body: {
+    description?: string; notes?: string; due_date?: string;
+    category_id?: string; amount_cents?: number; incurred_at?: string; payment_method?: string;
+  }): Promise<ExpenseRow> {
     return backendRequest(`/expenses/${id}`, { method: 'PATCH', organizationId: org, body });
   },
   remove(org: string, id: string): Promise<void> {

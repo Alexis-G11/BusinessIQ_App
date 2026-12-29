@@ -798,7 +798,7 @@ export const expenseApi = {
   },
 };
 
-function expenseCategoryLabel(category: ExpenseCategory): string {
+export function expenseCategoryLabel(category: ExpenseCategory): string {
   const labels: Record<ExpenseCategory, string> = {
     rent: 'Rent',
     utilities: 'Utilities',
@@ -824,7 +824,7 @@ function expenseCategoryValue(categoryName: string): ExpenseCategory {
   return values.includes(normalized as ExpenseCategory) ? normalized as ExpenseCategory : 'other';
 }
 
-async function ensureExpenseCategory(
+export async function ensureExpenseCategory(
   businessId: string,
   category: ExpenseCategory,
   name: string,
