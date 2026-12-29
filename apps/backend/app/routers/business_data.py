@@ -12,7 +12,7 @@ from app.models.organization import Organization
 from app.permissions import OrgContext, get_org_context
 from app.security import check_user_limit
 from app.services.audit import record_audit_event
-from app.services.business_data import GRACE_DAYS, build_export_zip, scheduled_for
+from app.services.business_data import GRACE_DAYS, build_export_zip, reset_records, scheduled_for
 from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter(prefix="/api/v1/business-data", tags=["business data"])
@@ -47,6 +47,25 @@ async def export_business_data(ctx: OrgContext = Depends(get_org_context), db: A
         "Content-Disposition": f'attachment; filename="{filename}"',
         "Cache-Control": "no-store",
     })
+
+
+@router.post("/reset", status_code=204)
+async def start_fresh(
+    body: DeletionRequest,
+    ctx: OrgContext = Depends(get_org_context),
+    payload: AuthPayload = Depends(get_auth_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    _owner(ctx)
+    if payload.issued_at is None or time.time() - payload.issued_at > RECENT_SIGN_IN_SECONDS:
+        raise HTTPException(status_code=401, detail="For your safety, enter your password again.")
+    org = await db.get(Organization, ctx.organization_id, with_for_update=True)
+    if " ".join(body.confirm_name.split()).lower() != " ".join(org.name.split()).lower():
+        raise HTTPException(status_code=422, detail="The name you typed doesn't match the business name.")
+    await reset_records(db, org.id)
+    record_audit_event(db, organization_id=org.id, actor_user_id=ctx.user.id, action="organization.records_reset",
+                       target_type="organization", target_id=org.id, details={})
+    await db.commit()
 
 
 @router.get("/deletion", response_model=DeletionState)

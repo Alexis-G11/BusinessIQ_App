@@ -136,6 +136,24 @@ _PURGE_SQL = [
 ]
 
 
+# "Start fresh": remove what was recorded, keep the business, people, products and contacts.
+_RESET_TABLES = (
+    "payment_allocations", "sale_items", "purchase_items", "money_movements", "currency_movements",
+    "journal_lines", "journal_entries", "payments", "sales", "purchases", "stock_orders", "expenses",
+    "inventory_transactions", "business_health_snapshots", "stock_alert_log",
+)
+
+
+async def reset_records(db: AsyncSession, organization_id: uuid.UUID) -> None:
+    """Clear one business's records and set stock to zero (caller commits)."""
+    by_org = {sql.split()[2]: sql for sql in _PURGE_SQL if sql.startswith("DELETE")}
+    for table in _RESET_TABLES:
+        sql = by_org.get(table, f"DELETE FROM {table} WHERE organization_id = :org")
+        await db.execute(text(sql), {"org": organization_id})
+    await db.execute(text("UPDATE products SET stock_quantity = 0 WHERE organization_id = :org"),
+                     {"org": organization_id})
+
+
 async def purge_business(db: AsyncSession, organization_id: uuid.UUID) -> None:
     """Remove every record of one business (caller commits)."""
     org = await db.get(Organization, organization_id, with_for_update=True)

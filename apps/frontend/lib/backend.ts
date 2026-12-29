@@ -1155,6 +1155,9 @@ export const backendBusinessDataApi = {
     const match = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '');
     return { blob: await response.blob(), filename: match?.[1] ?? 'businessiq-data.zip' };
   },
+  startFresh(organizationId: string, confirmName: string): Promise<void> {
+    return backendRequest('/business-data/reset', { method: 'POST', organizationId, body: { confirm_name: confirmName } });
+  },
   deletion(organizationId: string): Promise<DeletionState> {
     return backendRequest('/business-data/deletion', { organizationId, fresh: true });
   },

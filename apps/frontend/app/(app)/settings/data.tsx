@@ -23,6 +23,9 @@ export default function YourDataScreen() {
   const [downloadMsg, setDownloadMsg] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
+  const [resetName, setResetName] = useState('');
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetMsg, setResetMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -92,6 +95,26 @@ export default function YourDataScreen() {
     }
   };
 
+  const startFresh = async () => {
+    if (!currentBusiness || !session?.user.email) return;
+    setResetMsg(null);
+    setBusy(true);
+    try {
+      try {
+        await authApi.signIn(session.user.email, resetPassword);
+      } catch {
+        throw new Error('That password is not right.');
+      }
+      await backendBusinessDataApi.startFresh(currentBusiness.id, resetName.trim());
+      if (Platform.OS === 'web') window.location.assign('/'); // reload so no old figures stay on screen
+      else setResetMsg('Done. Your records are now empty.');
+    } catch (e) {
+      setResetMsg(e instanceof Error ? e.message : 'Could not clear your records.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!currentBusiness) return null;
 
   return (
@@ -119,6 +142,23 @@ export default function YourDataScreen() {
         )}
         {downloadMsg && <Text style={styles.muted}>{downloadMsg}</Text>}
       </Card>
+
+      {isOwner && (
+        <Card style={[styles.card, styles.danger]}>
+          <Text style={styles.cardTitle}>Start fresh</Text>
+          <Text style={styles.text}>
+            Removes all sales, purchases, expenses, payments and stock history, and sets every stock count to zero.
+            Your products, customers, suppliers and account stay. This cannot be undone, so download your data first.
+          </Text>
+          <Input label={`Type the business name: ${currentBusiness.name}`} value={resetName} onChangeText={setResetName} autoCapitalize="none" />
+          <Input label="Your password" value={resetPassword} onChangeText={setResetPassword} secureTextEntry />
+          {resetMsg && <Text style={styles.error}>{resetMsg}</Text>}
+          <View style={styles.row}>
+            <Button label="Clear my records" variant="danger" onPress={startFresh} loading={busy}
+              disabled={resetName.trim().toLowerCase() !== currentBusiness.name.trim().toLowerCase() || !resetPassword} />
+          </View>
+        </Card>
+      )}
 
       <Card style={[styles.card, styles.danger]}>
         <View style={styles.head}>
